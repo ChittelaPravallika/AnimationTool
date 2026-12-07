@@ -1,3 +1,5 @@
+import { exportAtlas } from './export.js';
+import { writePack } from './pack.js';
 import { pose } from './engine.js';
 const $ = (id) => document.getElementById(id);
 const bones = [{ id: 'root', parent: null, x: 0, y: 0, rotation: 0, length: 65 }, { id: 'arm', parent: 'root', x: 65, y: 0, rotation: 35, length: 80 }, { id: 'forearm', parent: 'arm', x: 80, y: 0, rotation: -45, length: 60 }];
@@ -23,7 +25,54 @@ $('key').onclick = () => { let t = tracks.find(t => t.bone === selected); if (!t
 } t.keys = t.keys.filter(k => Math.abs(k.time - time) > .0001); t.keys.push({ time, value: +rot.value }); t.keys.sort((a, b) => a.time - b.time); refresh(); $('status').textContent = 'Keyframe saved'; };
 $('play').onclick = () => { playing = !playing; $('play').textContent = playing ? 'Pause' : 'Play'; };
 $('time').oninput = e => { time = +e.target.value; playing = false; $('play').textContent = 'Play'; };
-$('export').onclick = () => { const data = { version: '0.1.0', bones, animations: { default: { duration: 2, tracks } }, attachments: [...images].map(([bone, im]) => ({ bone, source: im.src })) }; const url = URL.createObjectURL(new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' })); const a = document.createElement('a'); a.href = url; a.download = 'animation.json'; a.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); };
+const downloadUrls = [];
+const modelJson = (data) => new Blob([JSON.stringify(data, null, 2)], { type: 'application/json' });
+function addDownload(name, data) {
+    const link = document.createElement('a');
+    link.href = URL.createObjectURL(data);
+    downloadUrls.push(link.href);
+    link.download = name;
+    link.textContent = 'Download ' + name;
+    link.style.display = 'block';
+    $('downloads').append(link);
+}
+$('export').onclick = async () => {
+    const button = $('export');
+    const format = $('export-format').value;
+    button.disabled = true;
+    for (const url of downloadUrls.splice(0))
+        URL.revokeObjectURL(url);
+    $('downloads').replaceChildren();
+    try {
+        if (format === 'embedded') {
+            addDownload('animation.json', modelJson({
+                version: '0.1.0', bones, animations: { default: { duration: 2, tracks } },
+                attachments: [...images].map(([bone, image]) => ({ bone, source: image.src })),
+            }));
+        }
+        else {
+            const { json, png } = await exportAtlas(bones, tracks, images);
+            if (format === 'pack') {
+                const bytes = writePack({
+                    'animation.json': new TextEncoder().encode(json),
+                    'animation.png': new Uint8Array(await png.arrayBuffer()),
+                });
+                addDownload('animation.animpack', new Blob([Uint8Array.from(bytes)], { type: 'application/zip' }));
+            }
+            else {
+                addDownload('animation.json', new Blob([json], { type: 'application/json' }));
+                addDownload('animation.png', png);
+            }
+        }
+        $('status').textContent = 'Export ready';
+    }
+    catch (error) {
+        $('status').textContent = error instanceof Error ? error.message : 'Export failed';
+    }
+    finally {
+        button.disabled = false;
+    }
+};
 function frame(now) { if (playing)
     time = (time + Math.min((now - last) / 1000, .05)) % 2; last = now; const w = canvas.clientWidth, h = canvas.clientHeight, d = devicePixelRatio || 1; if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) {
     canvas.width = Math.round(w * d);
