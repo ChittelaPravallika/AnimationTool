@@ -1,9 +1,9 @@
-export async function exportAtlas(bones, tracks, images) {
+export async function exportAtlas(bones, tracks, images, duration = 2) {
     const rig = {
         version: 1,
         image: 'animation.png',
         bones,
-        animations: { default: { duration: 2, tracks } },
+        animations: { default: { duration, tracks } },
         attachments: [],
     };
     const limit = 4096;
