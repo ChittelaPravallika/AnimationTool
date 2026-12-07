@@ -8,12 +8,12 @@ export type Rig = {
   attachments: { bone: string; x: number; y: number; width: number; height: number }[];
 };
 
-export async function exportAtlas(bones: Bone[], tracks: Track[], images: Map<string, HTMLImageElement>) {
+export async function exportAtlas(bones: Bone[], tracks: Track[], images: Map<string, HTMLImageElement>, duration = 2) {
   const rig: Rig = {
     version: 1,
     image: 'animation.png',
     bones,
-    animations: { default: { duration: 2, tracks } },
+    animations: { default: { duration, tracks } },
     attachments: [],
   };
   const limit = 4096;
