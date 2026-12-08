@@ -1,19 +1,31 @@
 import type { Bone, Track } from './engine.js';
+import type { MeshData } from './skinning.js';
 
 export type Rig = {
-  version: 1;
+  version: 1 | 2;
   image: string;
   bones: Bone[];
   animations: Record<string, { duration: number; tracks: Track[] }>;
-  attachments: { bone: string; x: number; y: number; width: number; height: number }[];
+  activeAnimation?: string;
+  attachments: { bone: string; x: number; y: number; width: number; height: number; mesh?: MeshData }[];
 };
 
-export async function exportAtlas(bones: Bone[], tracks: Track[], images: Map<string, HTMLImageElement>, duration = 2) {
+type ProjectExport = {
+  animations: Rig['animations'];
+  activeAnimation: string;
+  meshes: Map<string, MeshData>;
+};
+
+export async function exportAtlas(
+  bones: Bone[], tracks: Track[], images: Map<string, HTMLImageElement>, duration = 2,
+  project?: ProjectExport,
+) {
   const rig: Rig = {
-    version: 1,
+    version: project ? 2 : 1,
     image: 'animation.png',
     bones,
-    animations: { default: { duration, tracks } },
+    animations: project?.animations ?? { default: { duration, tracks } },
+    activeAnimation: project?.activeAnimation,
     attachments: [],
   };
   const limit = 4096;
@@ -29,7 +41,7 @@ export async function exportAtlas(bones: Bone[], tracks: Track[], images: Map<st
       rowHeight = 0;
     }
     if (w > limit || y + h > limit) throw new Error('Artwork exceeds the 4096 × 4096 atlas limit');
-    rig.attachments.push({ bone: bone.id, x, y, width: w, height: h });
+    rig.attachments.push({ bone: bone.id, x, y, width: w, height: h, mesh: project?.meshes.get(bone.id) });
     width = Math.max(width, x + w);
     height = Math.max(height, y + h);
     x += w;

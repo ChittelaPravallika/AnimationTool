@@ -1,6 +1,7 @@
-import { Container, Matrix, Rectangle, Sprite, Texture } from 'pixi.js';
+import { Container, Matrix, MeshSimple, Rectangle, Sprite, Texture } from 'pixi.js';
 import { pose } from './engine.js';
 import type { Rig } from './export.js';
+import { deformMesh } from './skinning.js';
 import { readPack } from './pack.js';
 
 async function fetchAsset(url: string | URL) {
@@ -15,7 +16,7 @@ export async function loadSeparate(rigUrl: string, atlasUrl?: string) {
   const atlasResponse = atlasUrl && fetchAsset(new URL(atlasUrl, document.baseURI));
   const [response, atlas] = await Promise.all([rigResponse, atlasResponse]);
   const rig = readRig(await response.json());
-  return createCharacter(rig, await (atlas || await fetchAsset(new URL(rig.image, url))).blob());
+  return createCharacter(rig, await (atlas || await fetchAsset(new URL(rig.image, response.url || url))).blob());
 }
 
 export async function loadAnimPack(url: string) {
@@ -30,7 +31,7 @@ export async function loadAnimPack(url: string) {
 }
 
 function readRig(value: Rig): Rig {
-  if (!value || value.version !== 1 || typeof value.image !== 'string' ||
+  if (!value || (value.version !== 1 && value.version !== 2) || typeof value.image !== 'string' ||
       !Array.isArray(value.bones) || !Array.isArray(value.attachments) || !value.animations) {
     throw new Error('Unsupported AnimationTool rig');
   }
@@ -42,43 +43,80 @@ async function createCharacter(rig: Rig, image: Blob) {
   const bitmap = await createImageBitmap(image);
   const atlas = Texture.from(bitmap);
   const view = new Container();
-  const sprites = rig.attachments.map(part => {
+  const attachments = rig.attachments.map(part => {
     const texture = new Texture({
       source: atlas.source,
       frame: new Rectangle(part.x, part.y, part.width, part.height),
     });
+    if (part.mesh) {
+      const mesh = new MeshSimple({
+        texture,
+        vertices: new Float32Array(part.mesh.vertices.flat()),
+        uvs: new Float32Array(part.mesh.uvs.flat()),
+        indices: new Uint32Array(part.mesh.indices),
+      });
+      mesh.autoUpdate = false;
+      view.addChild(mesh);
+      return { display: mesh, part };
+    }
     const sprite = new Sprite(texture);
     sprite.anchor.set(0, 0.5);
     view.addChild(sprite);
-    return { sprite, bone: part.bone };
+    return { display: sprite, part };
   });
   const matrix = new Matrix();
   let clip: Rig['animations'][string] | undefined;
   let time = 0;
+  let running = false;
+  let loop = true;
 
   function render(matrices: ReturnType<typeof pose>) {
-    for (const { sprite, bone } of sprites) {
-      const transform = matrices.get(bone);
-      if (!transform) throw new Error('Missing attachment bone ' + bone);
-      sprite.setFromMatrix(matrix.set(...transform));
+    for (const { display, part } of attachments) {
+      const transform = matrices.get(part.bone);
+      if (!transform) throw new Error('Missing attachment bone ' + part.bone);
+      if (display instanceof MeshSimple && part.mesh?.skin) {
+        const { vertices } = deformMesh(part.mesh, part.bone, matrices);
+        vertices.forEach(([x, y], index) => {
+          display.vertices[index * 2] = x;
+          display.vertices[index * 2 + 1] = y;
+        });
+        display.geometry.getBuffer('aPosition').update();
+      } else {
+        display.setFromMatrix(matrix.set(...transform));
+      }
     }
   }
 
   render(setup);
   return {
     view,
-    play(name = 'default') {
-      const animation = rig.animations[name];
+    play(name = rig.activeAnimation ?? 'default', options: { loop?: boolean } = {}) {
+      const animation = Object.hasOwn(rig.animations, name) ? rig.animations[name] : undefined;
       if (!animation || !Number.isFinite(animation.duration) || animation.duration <= 0) {
         throw new Error('Invalid animation ' + name);
       }
       clip = animation;
       time = 0;
+      loop = options.loop ?? true;
+      running = true;
+      render(pose(rig.bones, clip.tracks, time));
+    },
+    pause() { running = false; },
+    seek(seconds: number) {
+      if (!clip || !Number.isFinite(seconds)) return;
+      time = Math.max(0, Math.min(seconds, clip.duration));
       render(pose(rig.bones, clip.tracks, time));
     },
     update(deltaSeconds: number) {
-      if (!clip || !Number.isFinite(deltaSeconds) || deltaSeconds < 0) return;
-      time = (time + deltaSeconds) % clip.duration;
+      if (!running || !clip || !Number.isFinite(deltaSeconds) || deltaSeconds < 0) return;
+      time += deltaSeconds;
+      if (time >= clip.duration) {
+        if (loop) time %= clip.duration;
+        else {
+          time = clip.duration;
+          running = false;
+        }
+      }
       render(pose(rig.bones, clip.tracks, time));
     },
     destroy() {

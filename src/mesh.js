@@ -173,12 +173,4 @@ export function setVertexWeight(influences, bone, weight, fallback) {
   return next;
 }
 
-export function deformMesh(mesh, owner, current) {
-  const bind = new Map(mesh.skin.bind.map(({ bone, matrix }) => [bone, matrix]));
-  const ownerBind = bind.get(owner);
-  return {
-    ...mesh,
-    vertices: mesh.vertices.map((point, index) =>
-      skinPoint(transformPoint(ownerBind, point), mesh.skin.weights[index], bind, current)),
-  };
-}
+export { deformMesh } from '../dist/skinning.js';

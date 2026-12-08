@@ -92,7 +92,11 @@ $('game-export').onclick = async () => {
       return [bone, image];
     }));
     const { tracks, duration } = project.animations[project.activeAnimation ?? 'default'];
-    const { json, png } = await exportAtlas(project.bones, tracks, new Map(pairs), duration);
+    const { json, png } = await exportAtlas(project.bones, tracks, new Map(pairs), duration, {
+      animations: project.animations,
+      activeAnimation: project.activeAnimation ?? 'default',
+      meshes: new Map(project.attachments.filter(part => part.mesh).map(part => [part.bone, part.mesh])),
+    });
     if (format === 'pack') {
       const bytes = writePack({
         'animation.json': new TextEncoder().encode(json),

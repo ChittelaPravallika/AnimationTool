@@ -1,9 +1,10 @@
-export async function exportAtlas(bones, tracks, images, duration = 2) {
+export async function exportAtlas(bones, tracks, images, duration = 2, project) {
     const rig = {
-        version: 1,
+        version: project ? 2 : 1,
         image: 'animation.png',
         bones,
-        animations: { default: { duration, tracks } },
+        animations: project?.animations ?? { default: { duration, tracks } },
+        activeAnimation: project?.activeAnimation,
         attachments: [],
     };
     const limit = 4096;
@@ -21,7 +22,7 @@ export async function exportAtlas(bones, tracks, images, duration = 2) {
         }
         if (w > limit || y + h > limit)
             throw new Error('Artwork exceeds the 4096 × 4096 atlas limit');
-        rig.attachments.push({ bone: bone.id, x, y, width: w, height: h });
+        rig.attachments.push({ bone: bone.id, x, y, width: w, height: h, mesh: project?.meshes.get(bone.id) });
         width = Math.max(width, x + w);
         height = Math.max(height, y + h);
         x += w;
