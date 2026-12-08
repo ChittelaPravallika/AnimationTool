@@ -1,24 +1,127 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AnimationTool 0.3.1</title><style>*{box-sizing:border-box}body{margin:0;background:#111827;color:#e2e8f0;font:14px system-ui}header,footer,aside{padding:14px;background:#202938}main{display:grid;grid-template-columns:210px minmax(200px,1fr) 260px}canvas{width:100%;height:65vh;display:block;touch-action:none;cursor:grab}button,input,select{background:#303e50;color:inherit;border:1px solid #526176;border-radius:5px;padding:7px;margin:3px}button{cursor:pointer}button:disabled{opacity:.4}label{display:block;margin-top:7px}label input:not([type=checkbox]),select{max-width:100%;width:95%}#bones button{display:block;width:95%;text-align:left}.active{border-color:#2dd4bf;color:#5eead4}#status{color:#93c5fd}#time{width:55%}#viewport{min-width:0}header label{display:inline-block}header label input{width:170px!important}</style><body><header><strong>AnimationTool / 0.3.1</strong> <button id="new">New</button><label>Open JSON <input id="import" type="file" accept=".json"></label><button id="export">Save Project JSON</button><label for="export-format">Game export</label><select id="export-format"><option value="separate">Rig JSON + atlas PNG</option><option value="pack">Single .animpack</option></select><button id="game-export">Export for Pixi</button><div id="downloads"></div><button id="undo">Undo</button><button id="redo">Redo</button></header><main><aside><h3>Skeleton</h3><div id="bones"></div><button id="add">Add child</button><button id="delete">Delete bone</button></aside><section id="viewport"><canvas id="view"></canvas><button id="reset-view">Reset view</button><output id="zoom"></output></section><aside><h3>Inspector</h3><label>Name<input id="name"></label><button id="rename">Rename</button><label>Parent<select id="parent"></select></label><label>X<input id="x" type="number"></label><label>Y<input id="y" type="number"></label><label>Rotation<input id="rotation" type="number"></label><label>Length<input id="length" type="number" min="0"></label><label>Attach image<input id="image" type="file" accept="image/png,image/jpeg,image/webp"></label><h3>Mesh</h3>
-<label>Grid density<input id="density" type="range" min="2" max="24" value="8"></label>
-<button id="create-mesh">Create mesh</button><button id="auto-mesh">Auto-mesh</button>
-<label><input id="mesh" type="checkbox"> Edit mesh</label>
-<button id="insert-vertex" aria-pressed="false">Insert vertex</button>
-<button id="delete-vertex">Delete vertex</button>
-<small>Drag a vertex to move it. To insert one, choose Insert vertex and click inside a triangle.</small><h3>Skin weights</h3>
-<button id="bind-mesh">Bind mesh</button><button id="auto-weight">Auto-weight</button>
-<label>Influence bone<select id="influence-bone"></select></label>
-<label>Weight (%)<input id="influence-weight" type="number" min="0" max="100" step="any"></label>
-<button id="apply-weight">Apply weight</button>
-<output id="vertex-weights"></output>
-<small>Bind in the setup pose. Turn on Edit mesh and select a vertex to set its weights. Turn it off to preview deformation.</small>
-<h3>AI drafts</h3>
-<small>OpenAI receives the selected image for skeleton suggestions, or the prompt and bone data for animation drafts.</small>
-<button id="ai-skeleton">Suggest skeleton</button>
-<label>Motion prompt<textarea id="ai-prompt" rows="3" maxlength="1000"></textarea></label>
-<button id="ai-animation">Draft animation</button>
-<p id="ai-summary"></p><button id="ai-apply" disabled>Apply draft</button>
-<p id="status" role="status"></p></aside></main><footer>
-<label>Animation<select id="clip"></select></label>
-<label>New animation name<input id="clip-name"></label><button id="add-clip">Add animation</button>
-<button id="setup">Setup pose</button><label><input id="loop" type="checkbox" checked> Loop</label>
-<button id="play">Play</button><input id="time" type="range" min="0" max="2" step="any" value="0"><output id="clock"></output><label>Key rotation (degrees)<input id="key-angle" type="number" step="any"></label><button id="key">Set rotation key</button><button id="delete-key">Delete key</button><label>Duration (seconds)<input id="duration" type="number" min=".01" step=".1"></label><p id="keys"></p></footer><script type="module" src="src/workspace.js"></script></body></html>
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="dark">
+  <title>AnimationTool</title>
+  <link rel="stylesheet" href="editor.css">
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand"><span class="brand-mark" aria-hidden="true">◇</span><strong>AnimationTool</strong></div>
+    <div class="toolbar project-actions" aria-label="Project actions">
+      <button id="new">New</button>
+      <label class="button file-picker">Open JSON<input id="import" type="file" accept=".json"></label>
+      <button id="export">Save project</button>
+      <button id="open-example">Open sample</button>
+    </div>
+    <div class="toolbar history" aria-label="History">
+      <button id="undo" aria-label="Undo" title="Undo">↶</button>
+      <button id="redo" aria-label="Redo" title="Redo">↷</button>
+    </div>
+    <div class="toolbar export-actions">
+      <select id="export-format" aria-label="PixiJS export format">
+        <option value="separate">JSON + atlas PNG</option>
+        <option value="pack">Single .animpack</option>
+      </select>
+      <button class="primary" id="game-export">Export for Pixi ↗</button>
+      <div id="downloads"></div>
+    </div>
+  </header>
+  <main class="workspace">
+    <aside class="panel skeleton" aria-labelledby="skeleton-title">
+      <div class="panel-heading"><h1 id="skeleton-title">Skeleton</h1><button id="add" title="Add child bone" aria-label="Add child bone">＋</button></div>
+      <div id="bones"></div>
+      <div class="skeleton-actions"><button id="delete" class="danger">Delete bone</button></div>
+    </aside>
+    <section id="viewport" aria-labelledby="viewport-title">
+      <div class="viewport-bar">
+        <h2 id="viewport-title">Viewport</h2>
+        <div class="toolbar"><button id="reset-view">Reset view</button><output id="zoom">100%</output></div>
+      </div>
+      <canvas id="view" aria-label="Animation canvas"></canvas>
+    </section>
+    <aside class="panel inspector" aria-labelledby="inspector-title">
+      <div class="panel-heading"><h2 id="inspector-title">Inspector</h2><output id="selected-bone"></output></div>
+      <nav class="inspector-nav" aria-label="Inspector sections">
+        <button type="button" data-section="bone-panel" aria-pressed="true">Bone</button>
+        <button type="button" data-section="mesh-panel" aria-pressed="false">Mesh</button>
+        <button type="button" data-section="skin-panel" aria-pressed="false">Skin</button>
+        <button type="button" data-section="ai-panel" aria-pressed="false">AI</button>
+      </nav>
+      <div class="inspector-content">
+        <section id="bone-panel" class="fields" aria-label="Bone properties">
+          <div class="field-action"><label>Name<input id="name"></label><button id="rename">Rename</button></div>
+          <label>Parent<select id="parent"></select></label>
+          <h3>Transform</h3>
+          <div class="field-grid">
+            <label>X<input id="x" type="number"></label><label>Y<input id="y" type="number"></label>
+            <label>Rotation °<input id="rotation" type="number"></label>
+            <label>Length<input id="length" type="number" min="0"></label>
+          </div>
+          <h3>Artwork</h3>
+          <label class="button file-picker artwork">Attach image<input id="image" type="file" accept="image/png,image/jpeg,image/webp"></label>
+        </section>
+        <section id="mesh-panel" class="fields" aria-label="Mesh controls" hidden>
+          <h3>Generate mesh</h3>
+          <label>Grid density<input id="density" type="range" min="2" max="24" value="8"></label>
+          <div class="button-grid"><button id="create-mesh">Create mesh</button><button id="auto-mesh">Auto-mesh</button></div>
+          <h3>Vertices</h3>
+          <label class="check"><input id="mesh" type="checkbox"> Edit mesh</label>
+          <div class="button-grid">
+            <button id="insert-vertex" aria-pressed="false">Insert vertex</button>
+            <button id="delete-vertex">Delete vertex</button>
+          </div>
+          <small>Drag a vertex to move it. To insert one, choose Insert vertex and click inside a triangle.</small>
+        </section>
+        <section id="skin-panel" class="fields" aria-label="Skin weights" hidden>
+          <h3>Bind to skeleton</h3>
+          <div class="button-grid"><button id="bind-mesh">Bind mesh</button><button id="auto-weight">Auto-weight</button></div>
+          <h3>Vertex weights</h3>
+          <label>Influence bone<select id="influence-bone"></select></label>
+          <div class="field-action"><label>Weight %<input id="influence-weight" type="number" min="0" max="100" step="any"></label><button id="apply-weight">Apply</button></div>
+          <output id="vertex-weights"></output>
+          <small>Bind in the setup pose. Enable Edit mesh and select a vertex to adjust its weights.</small>
+        </section>
+        <section id="ai-panel" class="fields" aria-label="AI drafts" hidden>
+          <h3>Skeleton draft</h3>
+          <button id="ai-skeleton">Suggest skeleton</button>
+          <h3>Animation draft</h3>
+          <label>Motion prompt<textarea id="ai-prompt" rows="3" maxlength="1000" placeholder="Bend the tip and return to neutral"></textarea></label>
+          <button id="ai-animation">Draft animation</button>
+          <small>Draft requests send the selected image, or your prompt and bone data, to OpenAI.</small>
+          <p id="ai-summary"></p><button id="ai-apply" disabled>Apply draft</button>
+        </section>
+      </div>
+    </aside>
+    <section class="panel timeline" aria-labelledby="timeline-title">
+      <div class="timeline-bar">
+        <h2 id="timeline-title">Timeline</h2>
+        <div class="toolbar transport">
+          <button class="primary" id="play">Play</button>
+          <button id="setup">Setup pose</button>
+          <label class="check"><input id="loop" type="checkbox" checked> Loop</label>
+        </div>
+        <label class="inline-field">Clip<select id="clip"></select></label>
+        <details class="clip-menu"><summary class="button">Add animation</summary>
+          <div class="popover fields"><label>Animation name<input id="clip-name"></label><button id="add-clip">Add animation</button></div>
+        </details>
+        <output id="clock">0.00s</output>
+      </div>
+      <div class="timeline-editor">
+        <div class="ruler-row"><span>Tracks</span><div id="ruler" aria-hidden="true"></div></div>
+        <div class="scrubber-row"><label for="time">Playhead</label><input id="time" type="range" min="0" max="2" step="any" value="0"></div>
+        <div id="keys" aria-label="Rotation tracks"></div>
+      </div>
+      <div class="timeline-footer toolbar">
+        <label class="inline-field">Key rotation °<input id="key-angle" type="number" step="any"></label>
+        <button id="key">Set rotation key</button><button id="delete-key">Delete key</button>
+        <label class="inline-field duration">Duration (s)<input id="duration" type="number" min=".01" step=".1"></label>
+      </div>
+    </section>
+  </main>
+  <footer class="statusbar"><output id="status" role="status">Ready</output></footer>
+  <script type="module" src="src/workspace.js"></script>
+</body>
+</html>

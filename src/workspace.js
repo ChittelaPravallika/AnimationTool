@@ -39,7 +39,33 @@ function validate(q){if(!q||!['0.1.0','0.2.0'].includes(q.version)||!Array.isArr
 }q.version='0.2.0';return q;}
 function pause(){playing=false;last=null;$('play').textContent='Play';}
 function edit(fn){const old=structuredClone(p);try{fn();validate(p);past.push(old);if(past.length>100)past.shift();future.length=0;pause();preview=false;refresh();}catch(e){p=old;refresh();status(e.message);}}
-function refresh(){clearDraft();clearVertexSelection();if(!bone())selected=p.bones[0].id;$('bones').replaceChildren();for(const b of p.bones){const el=document.createElement('button');el.textContent=b.id;el.className=b.id===selected?'active':'';el.onclick=()=>{selected=b.id;refresh()};$('bones').append(el);}for(const f of ['x','y','rotation','length'])$(f).value=bone()[f];$('name').value=selected;$('parent').replaceChildren(new Option('None',''),...p.bones.filter(b=>b.id!==selected).map(b=>new Option(b.id,b.id)));$('parent').value=bone().parent??'';$('duration').value=anim().duration;$('time').max=anim().duration;time=Math.min(time,anim().duration);refreshTimeline();$('undo').disabled=!past.length;$('redo').disabled=!future.length;refreshMeshControls();}
+function refresh() {
+  clearDraft();
+  clearVertexSelection();
+  if (!bone()) selected = p.bones[0].id;
+  $('selected-bone').textContent = selected;
+  const children = new Map();
+  for (const bone of p.bones) {
+    if (!children.has(bone.parent)) children.set(bone.parent, []);
+    children.get(bone.parent).push(bone);
+  }
+  const rows = [];
+  function addRows(parent, depth) {
+    for (const bone of children.get(parent) ?? []) {
+      const button = document.createElement('button');
+      button.textContent = bone.id;
+      button.title = bone.id;
+      button.className = bone.id === selected ? 'active' : '';
+      button.setAttribute('aria-pressed', String(bone.id === selected));
+      button.style.paddingInlineStart = 10 + Math.min(depth, 5) * 12 + 'px';
+      button.onclick = () => { selected = bone.id; refresh(); };
+      rows.push(button);
+      addRows(bone.id, depth + 1);
+    }
+  }
+  addRows(null, 0);
+  $('bones').replaceChildren(...rows);
+  for(const f of ['x','y','rotation','length'])$(f).value=bone()[f];$('name').value=selected;$('parent').replaceChildren(new Option('None',''),...p.bones.filter(b=>b.id!==selected).map(b=>new Option(b.id,b.id)));$('parent').value=bone().parent??'';$('duration').value=anim().duration;$('time').max=anim().duration;time=Math.min(time,anim().duration);refreshTimeline();$('undo').disabled=!past.length;$('redo').disabled=!future.length;refreshMeshControls();}
 for(const f of ['x','y','rotation','length'])$(f).onchange=()=>edit(()=>{if(!$(f).value.trim())throw Error('Enter a number');bone()[f]=Number($(f).value);});
 $('add').onclick=()=>edit(()=>{let i=1;while(p.bones.some(b=>b.id==='bone'+i))i++;const id='bone'+i;p.bones.push({id,parent:selected,x:bone().length,y:0,rotation:0,length:55});selected=id;});
 $('rename').onclick=()=>edit(()=>{const name=$('name').value.trim();if(!name||p.bones.some(b=>b.id===name&&b.id!==selected))throw Error('Invalid or duplicate name');bone().id=name;for(const b of p.bones)if(b.parent===selected)b.parent=name;for(const a of [...p.attachments,...Object.values(p.animations).flatMap(clip=>clip.tracks)])if(a.bone===selected)a.bone=name;for (const { mesh } of p.attachments) {
@@ -65,6 +91,30 @@ $('duration').onchange=()=>edit(()=>{anim().duration=Number($('duration').value)
 $('new').onclick=()=>edit(()=>{p=demo();time=0;});
 $('undo').onclick=()=>{if(past.length){future.push(structuredClone(p));p=past.pop();pause();preview=false;refresh();}};
 $('redo').onclick=()=>{if(future.length){past.push(structuredClone(p));p=future.pop();pause();preview=false;refresh();}};
+$('open-example').onclick = async () => {
+  const button = $('open-example');
+  button.disabled = true;
+  try {
+    const response = await fetch('examples/flexible-arm.json');
+    if (!response.ok) throw Error('Could not open the sample');
+    const project = validate(await response.json());
+    edit(() => { p = project; time = 0; });
+    status('Sample project loaded');
+  } catch (error) {
+    status(error.message);
+  } finally {
+    button.disabled = false;
+  }
+};
+for (const button of document.querySelectorAll('.inspector-nav button')) {
+  button.onclick = () => {
+    for (const tab of document.querySelectorAll('.inspector-nav button')) {
+      const active = tab === button;
+      tab.setAttribute('aria-pressed', String(active));
+      $(tab.dataset.section).hidden = !active;
+    }
+  };
+}
 $('import').onchange=async()=>{const f=$('import').files[0];if(!f)return;try{if(f.size>25000000)throw Error('File too large');const q=validate(JSON.parse(await f.text()));edit(()=>{p=q;time=0;});status('Project loaded');}catch(e){status(e.message);}finally{$('import').value='';}};
 $('export').onclick=()=>{const u=URL.createObjectURL(new Blob([JSON.stringify(p,null,2)],{type:'application/json'}));const a=document.createElement('a');a.href=u;a.download='animation.json';a.click();setTimeout(()=>URL.revokeObjectURL(u),1000);};
 const gameDownloads = $('downloads');
@@ -126,18 +176,46 @@ function refreshKeyAngle() {
 function refreshTimeline() {
   $('clip').replaceChildren(...Object.keys(p.animations).map(name => new Option(name, name)));
   $('clip').value = activeClip();
-  $('keys').replaceChildren(...anim().tracks.flatMap(track => track.keys.map(key => {
-    const button = document.createElement('button');
-    button.textContent = track.bone + ' · ' + Number(key.time.toFixed(4)) + 's · ' + key.value + '°';
-    button.onclick = () => {
-      pause();
-      selected = track.bone;
-      time = key.time;
-      preview = true;
-      refresh();
-    };
-    return button;
-  })));
+  const { duration, tracks } = anim();
+  $('ruler').replaceChildren(...Array.from({ length: 5 }, (_, index) => {
+    const tick = document.createElement('span');
+    tick.textContent = Number((duration * index / 4).toFixed(3)) + 's';
+    return tick;
+  }));
+  const rows = tracks.filter(track => track.keys.length).map(track => {
+    const row = document.createElement('div');
+    const name = document.createElement('span');
+    const lane = document.createElement('div');
+    row.className = 'key-track';
+    name.className = 'track-name';
+    lane.className = 'track-lane';
+    name.textContent = track.bone;
+    name.title = track.bone;
+    lane.append(...track.keys.map(key => {
+      const button = document.createElement('button');
+      button.textContent = '◆';
+      button.title = track.bone + ' · ' + Number(key.time.toFixed(4)) + 's · ' + key.value + '°';
+      button.setAttribute('aria-label', button.title);
+      button.style.left = key.time / duration * 100 + '%';
+      button.onclick = () => {
+        pause();
+        selected = track.bone;
+        time = key.time;
+        preview = true;
+        refresh();
+      };
+      return button;
+    }));
+    row.append(name, lane);
+    return row;
+  });
+  if (!rows.length) {
+    const empty = document.createElement('p');
+    empty.className = 'track-empty';
+    empty.textContent = 'Select a bone and set a rotation key to add a track.';
+    rows.push(empty);
+  }
+  $('keys').replaceChildren(...rows);
   refreshKeyAngle();
 }
 
@@ -574,7 +652,7 @@ function frame(now) {
       }
     }
     if (skinned) g.transform(...matrices.get(b.id));
-    g.strokeStyle = b.id === selected ? '#fbbf24' : '#2dd4bf';
+    g.strokeStyle = b.id === selected ? '#d8caff' : '#7764ad';
     g.lineWidth = 3 / zoom;
     g.beginPath();
     g.moveTo(0, 0);
@@ -588,6 +666,7 @@ function frame(now) {
   }
   $('time').value = time;
   $('clock').textContent = time.toFixed(2) + 's';
+  $('keys').style.setProperty('--playhead', time / anim().duration * 100 + '%');
   $('zoom').textContent = Math.round(zoom * 100) + '%';
   requestAnimationFrame(frame);
 }

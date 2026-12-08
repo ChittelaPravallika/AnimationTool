@@ -5,7 +5,7 @@ import { requestDraft } from './src/ai-server.js';
 
 const root = process.cwd();
 const origin = 'http://127.0.0.1:4173';
-const mime = { '.html': 'text/html', '.js': 'text/javascript', '.json': 'application/json' };
+const mime = { '.html': 'text/html', '.css': 'text/css', '.js': 'text/javascript', '.json': 'application/json' };
 
 async function draft(req, res) {
   if (req.method !== 'POST' || ![origin, 'http://localhost:4173'].includes(req.headers.origin) ||
