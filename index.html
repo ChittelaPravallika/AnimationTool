@@ -1,16 +1,22 @@
 <!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>AnimationTool 0.3.1</title><style>*{box-sizing:border-box}body{margin:0;background:#111827;color:#e2e8f0;font:14px system-ui}header,footer,aside{padding:14px;background:#202938}main{display:grid;grid-template-columns:210px minmax(200px,1fr) 260px}canvas{width:100%;height:65vh;display:block;touch-action:none;cursor:grab}button,input,select{background:#303e50;color:inherit;border:1px solid #526176;border-radius:5px;padding:7px;margin:3px}button{cursor:pointer}button:disabled{opacity:.4}label{display:block;margin-top:7px}label input:not([type=checkbox]),select{max-width:100%;width:95%}#bones button{display:block;width:95%;text-align:left}.active{border-color:#2dd4bf;color:#5eead4}#status{color:#93c5fd}#time{width:55%}#viewport{min-width:0}header label{display:inline-block}header label input{width:170px!important}</style><body><header><strong>AnimationTool / 0.3.1</strong> <button id="new">New</button><label>Open JSON <input id="import" type="file" accept=".json"></label><button id="export">Save Project JSON</button><label for="export-format">Game export</label><select id="export-format"><option value="separate">Rig JSON + atlas PNG</option><option value="pack">Single .animpack</option></select><button id="game-export">Export for Pixi</button><div id="downloads"></div><button id="undo">Undo</button><button id="redo">Redo</button></header><main><aside><h3>Skeleton</h3><div id="bones"></div><button id="add">Add child</button><button id="delete">Delete bone</button></aside><section id="viewport"><canvas id="view"></canvas><button id="reset-view">Reset view</button><output id="zoom"></output></section><aside><h3>Inspector</h3><label>Name<input id="name"></label><button id="rename">Rename</button><label>Parent<select id="parent"></select></label><label>X<input id="x" type="number"></label><label>Y<input id="y" type="number"></label><label>Rotation<input id="rotation" type="number"></label><label>Length<input id="length" type="number" min="0"></label><label>Attach image<input id="image" type="file" accept="image/png,image/jpeg,image/webp"></label><h3>Mesh</h3>
 <label>Grid density<input id="density" type="range" min="2" max="24" value="8"></label>
-<button id="create-mesh">Create mesh</button>
+<button id="create-mesh">Create mesh</button><button id="auto-mesh">Auto-mesh</button>
 <label><input id="mesh" type="checkbox"> Edit mesh</label>
 <button id="insert-vertex" aria-pressed="false">Insert vertex</button>
 <button id="delete-vertex">Delete vertex</button>
 <small>Drag a vertex to move it. To insert one, choose Insert vertex and click inside a triangle.</small><h3>Skin weights</h3>
-<button id="bind-mesh">Bind mesh</button>
+<button id="bind-mesh">Bind mesh</button><button id="auto-weight">Auto-weight</button>
 <label>Influence bone<select id="influence-bone"></select></label>
 <label>Weight (%)<input id="influence-weight" type="number" min="0" max="100" step="any"></label>
 <button id="apply-weight">Apply weight</button>
 <output id="vertex-weights"></output>
 <small>Bind in the setup pose. Turn on Edit mesh and select a vertex to set its weights. Turn it off to preview deformation.</small>
+<h3>AI drafts</h3>
+<small>OpenAI receives the selected image for skeleton suggestions, or the prompt and bone data for animation drafts.</small>
+<button id="ai-skeleton">Suggest skeleton</button>
+<label>Motion prompt<textarea id="ai-prompt" rows="3" maxlength="1000"></textarea></label>
+<button id="ai-animation">Draft animation</button>
+<p id="ai-summary"></p><button id="ai-apply" disabled>Apply draft</button>
 <p id="status" role="status"></p></aside></main><footer>
 <label>Animation<select id="clip"></select></label>
 <label>New animation name<input id="clip-name"></label><button id="add-clip">Add animation</button>

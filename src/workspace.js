@@ -1,3 +1,4 @@
+import { alphaMesh, automaticSkin, suggestedBones } from './rig-assist.js';
 import { exportAtlas } from '../dist/export.js';
 import { writePack } from '../dist/pack.js';
 import {pose, sample} from '../dist/engine.js';
@@ -38,7 +39,7 @@ function validate(q){if(!q||!['0.1.0','0.2.0'].includes(q.version)||!Array.isArr
 }q.version='0.2.0';return q;}
 function pause(){playing=false;last=null;$('play').textContent='Play';}
 function edit(fn){const old=structuredClone(p);try{fn();validate(p);past.push(old);if(past.length>100)past.shift();future.length=0;pause();preview=false;refresh();}catch(e){p=old;refresh();status(e.message);}}
-function refresh(){clearVertexSelection();if(!bone())selected=p.bones[0].id;$('bones').replaceChildren();for(const b of p.bones){const el=document.createElement('button');el.textContent=b.id;el.className=b.id===selected?'active':'';el.onclick=()=>{selected=b.id;refresh()};$('bones').append(el);}for(const f of ['x','y','rotation','length'])$(f).value=bone()[f];$('name').value=selected;$('parent').replaceChildren(new Option('None',''),...p.bones.filter(b=>b.id!==selected).map(b=>new Option(b.id,b.id)));$('parent').value=bone().parent??'';$('duration').value=anim().duration;$('time').max=anim().duration;time=Math.min(time,anim().duration);refreshTimeline();$('undo').disabled=!past.length;$('redo').disabled=!future.length;refreshMeshControls();}
+function refresh(){clearDraft();clearVertexSelection();if(!bone())selected=p.bones[0].id;$('bones').replaceChildren();for(const b of p.bones){const el=document.createElement('button');el.textContent=b.id;el.className=b.id===selected?'active':'';el.onclick=()=>{selected=b.id;refresh()};$('bones').append(el);}for(const f of ['x','y','rotation','length'])$(f).value=bone()[f];$('name').value=selected;$('parent').replaceChildren(new Option('None',''),...p.bones.filter(b=>b.id!==selected).map(b=>new Option(b.id,b.id)));$('parent').value=bone().parent??'';$('duration').value=anim().duration;$('time').max=anim().duration;time=Math.min(time,anim().duration);refreshTimeline();$('undo').disabled=!past.length;$('redo').disabled=!future.length;refreshMeshControls();}
 for(const f of ['x','y','rotation','length'])$(f).onchange=()=>edit(()=>{if(!$(f).value.trim())throw Error('Enter a number');bone()[f]=Number($(f).value);});
 $('add').onclick=()=>edit(()=>{let i=1;while(p.bones.some(b=>b.id==='bone'+i))i++;const id='bone'+i;p.bones.push({id,parent:selected,x:bone().length,y:0,rotation:0,length:55});selected=id;});
 $('rename').onclick=()=>edit(()=>{const name=$('name').value.trim();if(!name||p.bones.some(b=>b.id===name&&b.id!==selected))throw Error('Invalid or duplicate name');bone().id=name;for(const b of p.bones)if(b.parent===selected)b.parent=name;for(const a of [...p.attachments,...Object.values(p.animations).flatMap(clip=>clip.tracks)])if(a.bone===selected)a.bone=name;for (const { mesh } of p.attachments) {
@@ -228,6 +229,9 @@ function clearVertexSelection() {
 function refreshMeshControls() {
   const current = attachment();
   $('create-mesh').disabled = !current || !!current.mesh;
+  $('auto-mesh').disabled = $('create-mesh').disabled;
+  $('auto-weight').disabled = !current?.mesh;
+  $('ai-skeleton').disabled = !current || draftPending;
   $('density').disabled = $('create-mesh').disabled;
   $('mesh').disabled = !current?.mesh;
   const editing = !!current?.mesh && $('mesh').checked;
@@ -292,7 +296,7 @@ function attachmentImage(source) {
   return images.get(source);
 }
 
-$('create-mesh').onclick = async () => {
+async function createMesh(automatic) {
   const current = attachment();
   if (!current || current.mesh) return;
   const density = Number($('density').value);
@@ -300,12 +304,120 @@ $('create-mesh').onclick = async () => {
   try {
     await image.decode();
     if (attachment() !== current || current.mesh) return;
+    const width = image.naturalWidth, height = image.naturalHeight;
+    let mesh;
+    if (automatic) {
+      const canvas = document.createElement('canvas');
+      canvas.width = canvas.height = density;
+      const context = canvas.getContext('2d');
+      context.drawImage(image, 0, 0, density, density);
+      mesh = alphaMesh(width, height, density, density, context.getImageData(0, 0, density, density).data);
+    } else {
+      mesh = gridMesh(width, height, density, density);
+    }
     $('mesh').checked = true;
-    edit(() => { current.mesh = gridMesh(image.naturalWidth, image.naturalHeight, density, density); });
+    edit(() => { current.mesh = mesh; });
     status('Mesh created');
-  } catch {
-    status('Could not decode the attached image');
+  } catch (error) {
+    status(error.message || 'Could not create the mesh');
   }
+}
+
+$('create-mesh').onclick = () => createMesh(false);
+$('auto-mesh').onclick = () => createMesh(true);
+$('auto-weight').onclick = () => {
+  const current = attachment();
+  if (!current?.mesh) return;
+  edit(() => { current.mesh.skin = automaticSkin(current.mesh, current.bone, p.bones, pose(p.bones)); });
+};
+
+let draftPending = false;
+let draftRevision = 0;
+let draftToApply = null;
+function clearDraft() {
+  draftRevision++;
+  draftToApply = null;
+  $('ai-summary').textContent = '';
+  $('ai-apply').disabled = true;
+}
+
+function animationDraft(result) {
+  const { name, duration, tracks } = result;
+  if (typeof name !== 'string' || !name.trim() || name.length > 60 ||
+      !Number.isFinite(duration) || duration < .1 || duration > 30 ||
+      !Array.isArray(tracks) || !tracks.length || tracks.length > p.bones.length ||
+      tracks.some(track => !Array.isArray(track.keys) || !track.keys.length || track.keys.length > 32 ||
+        track.keys.some((key, i) => i > 0 && key.time <= track.keys[i - 1].time))) {
+    throw Error('Invalid animation draft');
+  }
+  let label = name.trim();
+  for (let suffix = 2; Object.hasOwn(p.animations, label); suffix++) label = name.trim() + ' ' + suffix;
+  const animations = { ...p.animations, [label]: { duration, tracks } };
+  validate({ ...p, animations });
+  return { label, animations };
+}
+
+async function generateDraft(kind) {
+  if (draftPending) return;
+  const current = attachment();
+  const prompt = $('ai-prompt').value.trim();
+  if (kind === 'skeleton' ? !current : !prompt) {
+    status(kind === 'skeleton' ? 'Select a bone with an image' : 'Enter a motion prompt');
+    return;
+  }
+  clearDraft();
+  const revision = draftRevision;
+  draftPending = true;
+  $('ai-animation').disabled = true;
+  refreshMeshControls();
+  status('Generating draft…');
+  try {
+    let input;
+    let image;
+    if (kind === 'skeleton') {
+      image = attachmentImage(current.source);
+      await image.decode();
+      if (revision !== draftRevision) return;
+      const previewCanvas = document.createElement('canvas');
+      const scale = Math.min(1, 768 / Math.max(image.naturalWidth, image.naturalHeight));
+      previewCanvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
+      previewCanvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
+      previewCanvas.getContext('2d').drawImage(image, 0, 0, previewCanvas.width, previewCanvas.height);
+      input = { kind, image: previewCanvas.toDataURL('image/webp', .85) };
+    } else {
+      input = { kind, prompt, bones: p.bones };
+    }
+    const response = await fetch('/api/draft', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input),
+    });
+    const result = await response.json();
+    if (!response.ok) throw Error(result.error || 'Could not generate draft');
+    if (revision !== draftRevision) return;
+    if (kind === 'skeleton') {
+      const added = suggestedBones(result.bones, current.bone, new Set(p.bones.map(b => b.id)),
+        image.naturalWidth, image.naturalHeight);
+      $('ai-summary').textContent = 'Add bones: ' + added.map(b => b.id).join(', ');
+      draftToApply = () => { p.bones.push(...added); };
+    } else {
+      const { label, animations } = animationDraft(result);
+      $('ai-summary').textContent = 'Add animation “' + label + '” (' + result.duration + 's)';
+      draftToApply = () => { p.animations = animations; p.activeAnimation = label; time = 0; };
+    }
+    $('ai-apply').disabled = false;
+    status('Draft ready for review');
+  } catch (error) {
+    if (revision === draftRevision) status(error.message);
+  } finally {
+    draftPending = false;
+    $('ai-animation').disabled = false;
+    refreshMeshControls();
+  }
+}
+
+$('ai-skeleton').onclick = () => generateDraft('skeleton');
+$('ai-animation').onclick = () => generateDraft('animation');
+$('ai-apply').onclick = () => {
+  if (draftToApply) edit(draftToApply);
 };
 
 $('mesh').onchange = () => {

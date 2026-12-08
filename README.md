@@ -40,3 +40,12 @@ app.ticker.add(update);
 ## Develop
 
 Run `npm install` followed by `npm test` to compile TypeScript and run the checks.
+
+## Assisted rigging and animation
+
+- **Auto-mesh** uses PNG or WebP transparency to keep grid cells that cover artwork. Increase **Grid density** for a closer outline. Opaque images produce a rectangular mesh.
+- **Auto-weight** binds vertices to the selected attachment bone and its descendants, using distance from the nearest bone segments. You can adjust individual weights afterward.
+- **Suggest skeleton** sends a resized copy of the selected image to OpenAI. Review the proposed names, then click **Apply draft** to add editable child bones under the attachment bone. Use **Auto-weight** afterward to bind the artwork.
+- **Draft animation** sends the motion prompt and current skeleton to OpenAI. Apply the draft to add a new editable clip. For example, on the included sample, try “Bend the tip 30 degrees in both directions and return to neutral in a two-second loop.”
+
+The automatic geometry tools run locally. For the two AI draft actions, set the `OPENAI_API_KEY` environment variable in the terminal before running `npm start`. In PowerShell use `$env:OPENAI_API_KEY = 'YOUR_KEY'`. The key stays on the local server. Model calls require an OpenAI API account and network access and may incur API charges. Optionally set `ANIMATIONTOOL_AI_MODEL` to a model that supports image input and structured output.
