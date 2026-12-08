@@ -289,12 +289,24 @@ $('play').onclick = () => {
   last = null;
   $('play').textContent = 'Pause';
 };
-$('time').oninput = () => {
-  time = Number($('time').value);
+function seekTimeline(seconds) {
+  time = seconds;
   pause();
   preview = true;
   refreshKeyAngle();
-};
+}
+
+$('time').oninput = () => seekTimeline(Number($('time').value));
+
+function jumpToKey(direction) {
+  const times = anim().tracks.flatMap(track => track.keys.map(key => key.time));
+  const candidates = times.filter(seconds => (seconds - time) * direction > keyTolerance);
+  if (candidates.length) seekTimeline(direction < 0 ? Math.max(...candidates) : Math.min(...candidates));
+}
+
+$('previous-key').onclick = () => jumpToKey(-1);
+$('next-key').onclick = () => jumpToKey(1);
+
 const canvas = $('view');
 const g = canvas.getContext('2d');
 
@@ -523,10 +535,58 @@ function pointerInAttachment(event, matrix) {
 }
 
 $('reset-view').onclick = () => { zoom = 1; pan = [0, 0]; };
+
+function zoomAt(factor, x = canvas.clientWidth / 2, y = canvas.clientHeight / 2) {
+  if (vertexDrag) return;
+  const next = Math.max(.2, Math.min(5, zoom * factor));
+  const factorApplied = next / zoom;
+  const dx = x - canvas.clientWidth * .35;
+  const dy = y - canvas.clientHeight * .5;
+  pan = [dx - (dx - pan[0]) * factorApplied, dy - (dy - pan[1]) * factorApplied];
+  zoom = next;
+}
+
+$('zoom-in').onclick = () => zoomAt(1.2);
+$('zoom-out').onclick = () => zoomAt(1 / 1.2);
 canvas.onwheel = event => {
   event.preventDefault();
-  if (!vertexDrag) zoom = Math.max(.2, Math.min(5, zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1)));
+  const rect = canvas.getBoundingClientRect();
+  zoomAt(event.deltaY < 0 ? 1.1 : 1 / 1.1, event.clientX - rect.left, event.clientY - rect.top);
 };
+
+$('fit-view').onclick = () => {
+  if (vertexDrag) return;
+  const matrices = pose(p.bones, preview ? anim().tracks : [], time);
+  let left = Infinity, right = -Infinity, top = Infinity, bottom = -Infinity;
+  const include = ([x, y]) => {
+    left = Math.min(left, x); right = Math.max(right, x);
+    top = Math.min(top, y); bottom = Math.max(bottom, y);
+  };
+  for (const { id, length } of p.bones) {
+    const matrix = matrices.get(id);
+    include(transformPoint(matrix, [0, 0]));
+    include(transformPoint(matrix, [length, 0]));
+    const part = p.attachments.find(item => item.bone === id);
+    if (!part) continue;
+    if (part.mesh) {
+      const editing = id === selected && $('mesh').checked && !preview;
+      const skinned = part.mesh.skin && !editing;
+      const mesh = skinned ? deformMesh(part.mesh, id, matrices) : part.mesh;
+      for (const vertex of mesh.vertices) include(skinned ? vertex : transformPoint(matrix, vertex));
+    } else {
+      const image = attachmentImage(part.source);
+      const width = image.naturalWidth, halfHeight = image.naturalHeight / 2;
+      for (const x of [0, width]) {
+        for (const y of [-halfHeight, halfHeight]) include(transformPoint(matrix, [x, y]));
+      }
+    }
+  }
+  const width = canvas.clientWidth, height = canvas.clientHeight;
+  zoom = Math.max(.2, Math.min(5, .82 * width / Math.max(1, right - left),
+    .82 * height / Math.max(1, bottom - top)));
+  pan = [width * .15 - (left + right) * zoom / 2, -(top + bottom) * zoom / 2];
+};
+
 canvas.onpointerdown = event => {
   if (event.button !== 0 || drag || vertexDrag) return;
   const mesh = attachment()?.mesh;
@@ -651,17 +711,19 @@ function frame(now) {
         if (mesh && editing) meshOverlay(mesh);
       }
     }
-    if (skinned) g.transform(...matrices.get(b.id));
-    g.strokeStyle = b.id === selected ? '#d8caff' : '#7764ad';
-    g.lineWidth = 3 / zoom;
-    g.beginPath();
-    g.moveTo(0, 0);
-    g.lineTo(b.length, 0);
-    g.stroke();
-    g.fillStyle = g.strokeStyle;
-    g.beginPath();
-    g.arc(0, 0, 4 / zoom, 0, Math.PI * 2);
-    g.fill();
+    if ($('show-bones').checked) {
+      if (skinned) g.transform(...matrices.get(b.id));
+      g.strokeStyle = b.id === selected ? '#d8caff' : '#7764ad';
+      g.lineWidth = 3 / zoom;
+      g.beginPath();
+      g.moveTo(0, 0);
+      g.lineTo(b.length, 0);
+      g.stroke();
+      g.fillStyle = g.strokeStyle;
+      g.beginPath();
+      g.arc(0, 0, 4 / zoom, 0, Math.PI * 2);
+      g.fill();
+    }
     g.restore();
   }
   $('time').value = time;

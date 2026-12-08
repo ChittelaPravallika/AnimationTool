@@ -133,3 +133,13 @@ canvas {
 }
 
 .track-lane::after { content: ""; position: absolute; top: 0; bottom: 0; left: var(--playhead, 0%); width: 1px; background: #c9b8ff70; pointer-events: none; }
+
+.viewport-tools { flex-wrap: wrap; justify-content: flex-end; }
+.zoom-tools { display: flex; align-items: center; gap: 3px; border: 1px solid var(--line); border-radius: 8px; }
+.zoom-tools button { min-height: 31px; width: 29px; padding: 0; border-color: transparent; background: transparent; }
+.zoom-tools #zoom { text-align: center; }
+#previous-key, #next-key { width: 30px; padding: 0; font-size: 19px; }
+@media (max-width: 480px) {
+  .viewport-bar { flex-wrap: wrap; }
+  .viewport-tools { justify-content: flex-start; }
+}

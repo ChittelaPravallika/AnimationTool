@@ -38,7 +38,14 @@
     <section id="viewport" aria-labelledby="viewport-title">
       <div class="viewport-bar">
         <h2 id="viewport-title">Viewport</h2>
-        <div class="toolbar"><button id="reset-view">Reset view</button><output id="zoom">100%</output></div>
+        <div class="toolbar viewport-tools">
+          <label class="check"><input id="show-bones" type="checkbox" checked> Bones</label>
+          <button id="fit-view" title="Fit artwork and bones to the viewport">Fit</button>
+          <button id="reset-view">Reset</button>
+          <div class="zoom-tools" aria-label="Zoom">
+            <button id="zoom-out" aria-label="Zoom out">−</button><output id="zoom">100%</output><button id="zoom-in" aria-label="Zoom in">+</button>
+          </div>
+        </div>
       </div>
       <canvas id="view" aria-label="Animation canvas"></canvas>
     </section>
@@ -99,7 +106,9 @@
       <div class="timeline-bar">
         <h2 id="timeline-title">Timeline</h2>
         <div class="toolbar transport">
+          <button id="previous-key" aria-label="Previous keyframe" title="Previous keyframe">‹</button>
           <button class="primary" id="play">Play</button>
+          <button id="next-key" aria-label="Next keyframe" title="Next keyframe">›</button>
           <button id="setup">Setup pose</button>
           <label class="check"><input id="loop" type="checkbox" checked> Loop</label>
         </div>
