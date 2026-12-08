@@ -51,6 +51,15 @@ export function insertMeshVertex(mesh, point) {
     mesh.vertices.push(point);
     mesh.uvs.push([0, 1].map(axis =>
       weights.reduce((sum, weight, i) => sum + weight * mesh.uvs[[a, b, c][i]][axis], 0)));
+    if (mesh.skin) {
+      const blended = new Map();
+      [a, b, c].forEach((vertex, i) => {
+        for (const { bone, weight } of mesh.skin.weights[vertex]) {
+          blended.set(bone, (blended.get(bone) ?? 0) + weight * weights[i]);
+        }
+      });
+      mesh.skin.weights.push([...blended].map(([bone, weight]) => ({ bone, weight })));
+    }
     mesh.indices.splice(offset, 3, a, b, index, b, c, index, c, a, index);
     return index;
   }
@@ -101,6 +110,7 @@ export function deleteMeshVertex(mesh, index) {
   }
   mesh.vertices.splice(index, 1);
   mesh.uvs.splice(index, 1);
+  mesh.skin?.weights.splice(index, 1);
   mesh.indices = remaining.map(value => value > index ? value - 1 : value);
 }
 
@@ -125,4 +135,50 @@ export function drawTexturedMesh(context, image, mesh) {
     context.drawImage(image, 0, 0);
     context.restore();
   }
+}
+
+export function validateSkin(mesh, owner, bones) {
+  const { bind, weights } = mesh.skin;
+  if (!Array.isArray(bind) || !Array.isArray(weights) || weights.length !== mesh.vertices.length) {
+    throw Error('Invalid mesh binding');
+  }
+  const ids = new Set();
+  for (const { bone, matrix } of bind) {
+    if (!bones.has(bone) || ids.has(bone) || !Array.isArray(matrix) ||
+        matrix.length !== 6 || !matrix.every(Number.isFinite)) throw Error('Invalid bind pose');
+    inverse(matrix);
+    ids.add(bone);
+  }
+  if (!ids.has(owner)) throw Error('Missing attachment bind pose');
+  for (const influences of weights) {
+    if (!Array.isArray(influences) || !influences.length ||
+        new Set(influences.map(entry => entry.bone)).size !== influences.length ||
+        influences.some(({ bone, weight }) => !ids.has(bone) || !Number.isFinite(weight) || weight <= 0) ||
+        Math.abs(influences.reduce((sum, entry) => sum + entry.weight, 0) - 1) > 1e-6) {
+      throw Error('Invalid vertex weights');
+    }
+  }
+}
+
+export function setVertexWeight(influences, bone, weight, fallback) {
+  if (!Number.isFinite(weight) || weight < 0 || weight > 1) throw Error('Enter a weight from 0 to 100');
+  const others = influences.filter(entry => entry.bone !== bone);
+  const total = others.reduce((sum, entry) => sum + entry.weight, 0);
+  const next = weight > 0 ? [{ bone, weight }] : [];
+  if (weight < 1) {
+    if (total) next.push(...others.map(entry => ({ ...entry, weight: entry.weight / total * (1 - weight) })));
+    else if (fallback !== bone) next.push({ bone: fallback, weight: 1 - weight });
+    else throw Error('Give another bone a weight before reducing the attachment bone');
+  }
+  return next;
+}
+
+export function deformMesh(mesh, owner, current) {
+  const bind = new Map(mesh.skin.bind.map(({ bone, matrix }) => [bone, matrix]));
+  const ownerBind = bind.get(owner);
+  return {
+    ...mesh,
+    vertices: mesh.vertices.map((point, index) =>
+      skinPoint(transformPoint(ownerBind, point), mesh.skin.weights[index], bind, current)),
+  };
 }

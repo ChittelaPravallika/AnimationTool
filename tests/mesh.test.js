@@ -1,4 +1,4 @@
-import {test} from 'node:test';import assert from 'node:assert/strict';import {gridMesh,skinPoint,inverse,transformPoint,insertMeshVertex,deleteMeshVertex,validateMesh} from '../src/mesh.js';
+import {test} from 'node:test';import assert from 'node:assert/strict';import {gridMesh,skinPoint,inverse,transformPoint,insertMeshVertex,deleteMeshVertex,validateMesh,validateSkin,setVertexWeight,deformMesh} from '../src/mesh.js';
 test('grid topology and UVs',()=>{const m=gridMesh(100,50,2,2);assert.equal(m.vertices.length,9);assert.equal(m.indices.length,24);assert.deepEqual(m.uvs[8],[1,1]);assert.ok(m.indices.every(i=>i>=0&&i<9));});
 test('invalid grid rejected',()=>assert.throws(()=>gridMesh(0,10)));
 test('inverse round trip',()=>{const m=[0,1,-1,0,10,20];assert.deepEqual(transformPoint(inverse(m),transformPoint(m,[3,4])),[3,4]);});
@@ -38,4 +38,34 @@ test('removing an interior or outline grid vertex keeps valid triangle indices',
     assert.equal(mesh.vertices.length, 8);
     assert.equal(new Set(mesh.indices).size, 8);
   }
+});
+
+test('bound mesh deforms with two bones and survives a JSON round trip', () => {
+  const mesh = gridMesh(100, 100, 2, 2);
+  mesh.skin = {
+    bind: [
+      { bone: 'owner', matrix: [1, 0, 0, 1, 10, 20] },
+      { bone: 'child', matrix: [1, 0, 0, 1, 60, 20] },
+    ],
+    weights: mesh.vertices.map(() => [{ bone: 'owner', weight: 1 }]),
+  };
+  mesh.skin.weights[4] = setVertexWeight(mesh.skin.weights[4], 'child', .5, 'owner');
+  const restored = JSON.parse(JSON.stringify(mesh));
+  const bind = new Map(restored.skin.bind.map(({ bone, matrix }) => [bone, matrix]));
+  validateSkin(restored, 'owner', new Set(bind.keys()));
+  assert.deepEqual(deformMesh(restored, 'owner', bind).vertices[4], [60, 20]);
+
+  const posed = new Map([
+    ['owner', [1, 0, 0, 1, 15, 20]],
+    ['child', [0, 1, -1, 0, 65, 40]],
+  ]);
+  assert.deepEqual(deformMesh(restored, 'owner', posed).vertices[4], [65, 30]);
+  assert.deepEqual(deformMesh(restored, 'owner', posed).vertices[1], [65, -30]);
+  assert.deepEqual(restored.vertices[4], [50, 0]);
+
+  const inserted = insertMeshVertex(restored, [30, -40]);
+  validateSkin(restored, 'owner', new Set(bind.keys()));
+  assert.ok(Math.abs(restored.skin.weights[inserted].find(entry => entry.bone === 'child').weight - .1) < 1e-12);
+  deleteMeshVertex(restored, inserted);
+  validateSkin(restored, 'owner', new Set(bind.keys()));
 });

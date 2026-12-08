@@ -4,6 +4,7 @@ import {pose} from '../dist/engine.js';
 import {
   gridMesh, transformPoint, inverse, validateMesh,
   insertMeshVertex, deleteMeshVertex, drawTexturedMesh,
+  validateSkin, setVertexWeight, deformMesh,
 } from './mesh.js';
 const $=id=>document.getElementById(id);
 const demo=()=>({version:'0.2.0',bones:[{id:'root',parent:null,x:0,y:0,rotation:0,length:65},{id:'arm',parent:'root',x:65,y:0,rotation:35,length:80},{id:'forearm',parent:'arm',x:80,y:0,rotation:-45,length:60}],animations:{default:{duration:2,tracks:[]}},attachments:[]});
@@ -13,14 +14,33 @@ let insertingVertex = false;
 let vertexDrag = null;
 const attachment = () => p.attachments.find(item => item.bone === selected);
 const anim=()=>p.animations.default,bone=()=>p.bones.find(b=>b.id===selected),status=m=>$('status').textContent=m;
-function validate(q){if(!q||!['0.1.0','0.2.0'].includes(q.version)||!Array.isArray(q.bones)||!q.bones.length)throw Error('Invalid project');for(const b of q.bones){if(typeof b.id!=='string'||!b.id.trim()||!(b.parent===null||typeof b.parent==='string')||![b.x,b.y,b.rotation,b.length].every(Number.isFinite)||b.length<0)throw Error('Invalid bone');}pose(q.bones);const a=q.animations?.default;if(!a||!Number.isFinite(a.duration)||a.duration<=0||a.duration>86400||!Array.isArray(a.tracks))throw Error('Invalid animation');const ids=new Set(q.bones.map(b=>b.id));for(const t of a.tracks){if(!ids.has(t.bone)||!Array.isArray(t.keys)||t.keys.some(k=>!Number.isFinite(k.time)||k.time<0||k.time>a.duration||!Number.isFinite(k.value)))throw Error('Invalid track');}q.attachments??=[];if(!Array.isArray(q.attachments)||q.attachments.some(a=>!ids.has(a.bone)||typeof a.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(a.source)))throw Error('Invalid attachment');for(const list of [a.tracks,q.attachments])if(new Set(list.map(x=>x.bone)).size!==list.length)throw Error('Duplicate bone reference');for(const attachment of q.attachments)if(attachment.mesh!==undefined)validateMesh(attachment.mesh);q.version='0.2.0';return q;}
+function validate(q){if(!q||!['0.1.0','0.2.0'].includes(q.version)||!Array.isArray(q.bones)||!q.bones.length)throw Error('Invalid project');for(const b of q.bones){if(typeof b.id!=='string'||!b.id.trim()||!(b.parent===null||typeof b.parent==='string')||![b.x,b.y,b.rotation,b.length].every(Number.isFinite)||b.length<0)throw Error('Invalid bone');}pose(q.bones);const a=q.animations?.default;if(!a||!Number.isFinite(a.duration)||a.duration<=0||a.duration>86400||!Array.isArray(a.tracks))throw Error('Invalid animation');const ids=new Set(q.bones.map(b=>b.id));for(const t of a.tracks){if(!ids.has(t.bone)||!Array.isArray(t.keys)||t.keys.some(k=>!Number.isFinite(k.time)||k.time<0||k.time>a.duration||!Number.isFinite(k.value)))throw Error('Invalid track');}q.attachments??=[];if(!Array.isArray(q.attachments)||q.attachments.some(a=>!ids.has(a.bone)||typeof a.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(a.source)))throw Error('Invalid attachment');for(const list of [a.tracks,q.attachments])if(new Set(list.map(x=>x.bone)).size!==list.length)throw Error('Duplicate bone reference');for(const attachment of q.attachments)if(attachment.mesh!==undefined){
+  validateMesh(attachment.mesh);
+  if(attachment.mesh.skin!==undefined)validateSkin(attachment.mesh,attachment.bone,ids);
+}q.version='0.2.0';return q;}
 function pause(){playing=false;$('play').textContent='Play';}
 function edit(fn){const old=structuredClone(p);try{fn();validate(p);past.push(old);if(past.length>100)past.shift();future.length=0;pause();preview=false;refresh();}catch(e){p=old;refresh();status(e.message);}}
 function refresh(){clearVertexSelection();if(!bone())selected=p.bones[0].id;$('bones').replaceChildren();for(const b of p.bones){const el=document.createElement('button');el.textContent=b.id;el.className=b.id===selected?'active':'';el.onclick=()=>{selected=b.id;refresh()};$('bones').append(el);}for(const f of ['x','y','rotation','length'])$(f).value=bone()[f];$('name').value=selected;$('parent').replaceChildren(new Option('None',''),...p.bones.filter(b=>b.id!==selected).map(b=>new Option(b.id,b.id)));$('parent').value=bone().parent??'';$('duration').value=anim().duration;$('time').max=anim().duration;time=Math.min(time,anim().duration);$('keys').textContent=anim().tracks.map(t=>t.bone+': '+t.keys.map(k=>k.time.toFixed(2)+'s / '+k.value+'°').join(', ')).join(' | ');$('undo').disabled=!past.length;$('redo').disabled=!future.length;refreshMeshControls();}
 for(const f of ['x','y','rotation','length'])$(f).onchange=()=>edit(()=>{if(!$(f).value.trim())throw Error('Enter a number');bone()[f]=Number($(f).value);});
 $('add').onclick=()=>edit(()=>{let i=1;while(p.bones.some(b=>b.id==='bone'+i))i++;const id='bone'+i;p.bones.push({id,parent:selected,x:bone().length,y:0,rotation:0,length:55});selected=id;});
-$('rename').onclick=()=>edit(()=>{const name=$('name').value.trim();if(!name||p.bones.some(b=>b.id===name&&b.id!==selected))throw Error('Invalid or duplicate name');bone().id=name;for(const b of p.bones)if(b.parent===selected)b.parent=name;for(const a of [...p.attachments,...anim().tracks])if(a.bone===selected)a.bone=name;selected=name;});
-$('delete').onclick=()=>edit(()=>{if(p.bones.length===1)throw Error('Cannot delete last bone');const old=bone();for(const b of p.bones)if(b.parent===selected)b.parent=old.parent;p.bones=p.bones.filter(b=>b.id!==selected);p.attachments=p.attachments.filter(a=>a.bone!==selected);anim().tracks=anim().tracks.filter(a=>a.bone!==selected);selected=old.parent??p.bones[0].id;});
+$('rename').onclick=()=>edit(()=>{const name=$('name').value.trim();if(!name||p.bones.some(b=>b.id===name&&b.id!==selected))throw Error('Invalid or duplicate name');bone().id=name;for(const b of p.bones)if(b.parent===selected)b.parent=name;for(const a of [...p.attachments,...anim().tracks])if(a.bone===selected)a.bone=name;for (const { mesh } of p.attachments) {
+  if (!mesh?.skin) continue;
+  for (const entry of [...mesh.skin.bind, ...mesh.skin.weights.flat()]) {
+    if (entry.bone === selected) entry.bone = name;
+  }
+}
+selected=name;});
+$('delete').onclick=()=>edit(()=>{if(p.bones.length===1)throw Error('Cannot delete last bone');const old=bone();for(const b of p.bones)if(b.parent===selected)b.parent=old.parent;p.bones=p.bones.filter(b=>b.id!==selected);p.attachments=p.attachments.filter(a=>a.bone!==selected);anim().tracks=anim().tracks.filter(a=>a.bone!==selected);for (const { mesh, bone: owner } of p.attachments) {
+  if (!mesh?.skin) continue;
+  mesh.skin.bind = mesh.skin.bind.filter(entry => entry.bone !== selected);
+  mesh.skin.weights = mesh.skin.weights.map(influences => {
+    const remaining = influences.filter(entry => entry.bone !== selected);
+    const total = remaining.reduce((sum, entry) => sum + entry.weight, 0);
+    return total ? remaining.map(entry => ({ ...entry, weight: entry.weight / total }))
+      : [{ bone: owner, weight: 1 }];
+  });
+}
+selected=old.parent??p.bones[0].id;});
 $('parent').onchange=()=>edit(()=>{bone().parent=$('parent').value||null;});
 $('duration').onchange=()=>edit(()=>{anim().duration=Number($('duration').value);});
 $('new').onclick=()=>edit(()=>{p=demo();time=0;});
@@ -95,7 +115,53 @@ function refreshMeshControls() {
   $('insert-vertex').setAttribute('aria-pressed', String(insertingVertex));
   $('delete-vertex').disabled = !editing || selectedVertex === null;
   canvas.style.cursor = editing ? 'crosshair' : 'grab';
+  refreshSkinControls();
 }
+
+function refreshSkinControls() {
+  const mesh = attachment()?.mesh;
+  const skin = mesh?.skin;
+  $('bind-mesh').disabled = !mesh;
+  $('bind-mesh').textContent = skin ? 'Update bind pose' : 'Bind mesh';
+  const control = $('influence-bone');
+  const previous = control.value;
+  const ids = skin?.bind.map(entry => entry.bone) ?? [];
+  const weights = $('mesh').checked && selectedVertex !== null ? skin?.weights[selectedVertex] : null;
+  control.replaceChildren(...ids.map(id => new Option(id, id)));
+  control.value = ids.includes(previous) ? previous : selected;
+  control.disabled = !weights;
+  $('influence-weight').disabled = !weights;
+  $('apply-weight').disabled = !weights;
+  $('influence-weight').value = weights
+    ? Number(((weights.find(entry => entry.bone === control.value)?.weight ?? 0) * 100).toFixed(5)) : '';
+  $('vertex-weights').textContent = weights
+    ? weights.map(({ bone, weight }) => bone + ' ' + Number((weight * 100).toFixed(2)) + '%').join(', ')
+    : '';
+}
+
+$('bind-mesh').onclick = () => edit(() => {
+  const current = attachment();
+  if (!current?.mesh) return;
+  const bind = Array.from(pose(p.bones), ([bone, matrix]) => ({ bone, matrix }));
+  const weights = current.mesh.skin?.weights ?? current.mesh.vertices.map(() => [{ bone: current.bone, weight: 1 }]);
+  current.mesh.skin = { bind, weights };
+});
+$('influence-bone').onchange = refreshSkinControls;
+$('apply-weight').onclick = () => {
+  const index = selectedVertex;
+  if (index === null || !attachment()?.mesh?.skin) return;
+  const input = $('influence-weight').value.trim();
+  const influence = $('influence-bone').value;
+  edit(() => {
+    const current = attachment();
+    if (!input) throw Error('Enter a weight from 0 to 100');
+    current.mesh.skin.weights[index] = setVertexWeight(
+      current.mesh.skin.weights[index], influence, Number(input) / 100, current.bone,
+    );
+  });
+  selectedVertex = index;
+  refreshMeshControls();
+};
 
 function attachmentImage(source) {
   if (!images.has(source)) {
@@ -123,6 +189,10 @@ $('create-mesh').onclick = async () => {
 };
 
 $('mesh').onchange = () => {
+  if ($('mesh').checked) {
+    pause();
+    preview = false;
+  }
   clearVertexSelection();
   refreshMeshControls();
 };
@@ -150,7 +220,7 @@ canvas.onwheel = event => {
 canvas.onpointerdown = event => {
   if (event.button !== 0 || drag || vertexDrag) return;
   const mesh = attachment()?.mesh;
-  if (!mesh || !$('mesh').checked) {
+  if (!mesh || !$('mesh').checked || preview) {
     drag = [event.clientX, event.clientY];
     canvas.setPointerCapture(event.pointerId);
     return;
@@ -243,23 +313,25 @@ function frame(now) {
   const matrices = pose(p.bones, preview ? anim().tracks : [], time);
   for (const b of p.bones) {
     g.save();
-    g.transform(...matrices.get(b.id));
     const current = p.attachments.find(item => item.bone === b.id);
+    const editing = b.id === selected && $('mesh').checked && !preview;
+    const skinned = current?.mesh?.skin && !editing;
+    if (!skinned) g.transform(...matrices.get(b.id));
     if (current) {
       const image = attachmentImage(current.source);
       if (image.complete && image.naturalWidth) {
         let mesh = current.mesh;
-        const editing = b.id === selected && $('mesh').checked;
         if (mesh && editing && vertexDrag?.point) {
           const vertices = mesh.vertices.slice();
           vertices[selectedVertex] = vertexDrag.point;
           mesh = { ...mesh, vertices };
         }
-        if (mesh) drawTexturedMesh(g, image, mesh);
+        if (mesh) drawTexturedMesh(g, image, skinned ? deformMesh(mesh, b.id, matrices) : mesh);
         else g.drawImage(image, 0, -image.height / 2);
         if (mesh && editing) meshOverlay(mesh);
       }
     }
+    if (skinned) g.transform(...matrices.get(b.id));
     g.strokeStyle = b.id === selected ? '#fbbf24' : '#2dd4bf';
     g.lineWidth = 3 / zoom;
     g.beginPath();
