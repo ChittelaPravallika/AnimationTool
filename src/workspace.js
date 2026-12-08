@@ -1,15 +1,22 @@
 import { exportAtlas } from '../dist/export.js';
 import { writePack } from '../dist/pack.js';
 import {pose} from '../dist/engine.js';
-import {gridMesh,transformPoint,skinPoint} from './mesh.js';
+import {
+  gridMesh, transformPoint, inverse, validateMesh,
+  insertMeshVertex, deleteMeshVertex, drawTexturedMesh,
+} from './mesh.js';
 const $=id=>document.getElementById(id);
 const demo=()=>({version:'0.2.0',bones:[{id:'root',parent:null,x:0,y:0,rotation:0,length:65},{id:'arm',parent:'root',x:65,y:0,rotation:35,length:80},{id:'forearm',parent:'arm',x:80,y:0,rotation:-45,length:60}],animations:{default:{duration:2,tracks:[]}},attachments:[]});
 let p=demo(),selected='arm',time=0,playing=false,preview=false,last=0,zoom=1,pan=[0,0],drag=null;const past=[],future=[],images=new Map();
+let selectedVertex = null;
+let insertingVertex = false;
+let vertexDrag = null;
+const attachment = () => p.attachments.find(item => item.bone === selected);
 const anim=()=>p.animations.default,bone=()=>p.bones.find(b=>b.id===selected),status=m=>$('status').textContent=m;
-function validate(q){if(!q||!['0.1.0','0.2.0'].includes(q.version)||!Array.isArray(q.bones)||!q.bones.length)throw Error('Invalid project');for(const b of q.bones){if(typeof b.id!=='string'||!b.id.trim()||!(b.parent===null||typeof b.parent==='string')||![b.x,b.y,b.rotation,b.length].every(Number.isFinite)||b.length<0)throw Error('Invalid bone');}pose(q.bones);const a=q.animations?.default;if(!a||!Number.isFinite(a.duration)||a.duration<=0||a.duration>86400||!Array.isArray(a.tracks))throw Error('Invalid animation');const ids=new Set(q.bones.map(b=>b.id));for(const t of a.tracks){if(!ids.has(t.bone)||!Array.isArray(t.keys)||t.keys.some(k=>!Number.isFinite(k.time)||k.time<0||k.time>a.duration||!Number.isFinite(k.value)))throw Error('Invalid track');}q.attachments??=[];if(!Array.isArray(q.attachments)||q.attachments.some(a=>!ids.has(a.bone)||typeof a.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(a.source)))throw Error('Invalid attachment');for(const list of [a.tracks,q.attachments])if(new Set(list.map(x=>x.bone)).size!==list.length)throw Error('Duplicate bone reference');q.version='0.2.0';return q;}
+function validate(q){if(!q||!['0.1.0','0.2.0'].includes(q.version)||!Array.isArray(q.bones)||!q.bones.length)throw Error('Invalid project');for(const b of q.bones){if(typeof b.id!=='string'||!b.id.trim()||!(b.parent===null||typeof b.parent==='string')||![b.x,b.y,b.rotation,b.length].every(Number.isFinite)||b.length<0)throw Error('Invalid bone');}pose(q.bones);const a=q.animations?.default;if(!a||!Number.isFinite(a.duration)||a.duration<=0||a.duration>86400||!Array.isArray(a.tracks))throw Error('Invalid animation');const ids=new Set(q.bones.map(b=>b.id));for(const t of a.tracks){if(!ids.has(t.bone)||!Array.isArray(t.keys)||t.keys.some(k=>!Number.isFinite(k.time)||k.time<0||k.time>a.duration||!Number.isFinite(k.value)))throw Error('Invalid track');}q.attachments??=[];if(!Array.isArray(q.attachments)||q.attachments.some(a=>!ids.has(a.bone)||typeof a.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(a.source)))throw Error('Invalid attachment');for(const list of [a.tracks,q.attachments])if(new Set(list.map(x=>x.bone)).size!==list.length)throw Error('Duplicate bone reference');for(const attachment of q.attachments)if(attachment.mesh!==undefined)validateMesh(attachment.mesh);q.version='0.2.0';return q;}
 function pause(){playing=false;$('play').textContent='Play';}
 function edit(fn){const old=structuredClone(p);try{fn();validate(p);past.push(old);if(past.length>100)past.shift();future.length=0;pause();preview=false;refresh();}catch(e){p=old;refresh();status(e.message);}}
-function refresh(){if(!bone())selected=p.bones[0].id;$('bones').replaceChildren();for(const b of p.bones){const el=document.createElement('button');el.textContent=b.id;el.className=b.id===selected?'active':'';el.onclick=()=>{selected=b.id;refresh()};$('bones').append(el);}for(const f of ['x','y','rotation','length'])$(f).value=bone()[f];$('name').value=selected;$('parent').replaceChildren(new Option('None',''),...p.bones.filter(b=>b.id!==selected).map(b=>new Option(b.id,b.id)));$('parent').value=bone().parent??'';$('duration').value=anim().duration;$('time').max=anim().duration;time=Math.min(time,anim().duration);$('keys').textContent=anim().tracks.map(t=>t.bone+': '+t.keys.map(k=>k.time.toFixed(2)+'s / '+k.value+'°').join(', ')).join(' | ');$('undo').disabled=!past.length;$('redo').disabled=!future.length;}
+function refresh(){clearVertexSelection();if(!bone())selected=p.bones[0].id;$('bones').replaceChildren();for(const b of p.bones){const el=document.createElement('button');el.textContent=b.id;el.className=b.id===selected?'active':'';el.onclick=()=>{selected=b.id;refresh()};$('bones').append(el);}for(const f of ['x','y','rotation','length'])$(f).value=bone()[f];$('name').value=selected;$('parent').replaceChildren(new Option('None',''),...p.bones.filter(b=>b.id!==selected).map(b=>new Option(b.id,b.id)));$('parent').value=bone().parent??'';$('duration').value=anim().duration;$('time').max=anim().duration;time=Math.min(time,anim().duration);$('keys').textContent=anim().tracks.map(t=>t.bone+': '+t.keys.map(k=>k.time.toFixed(2)+'s / '+k.value+'°').join(', ')).join(' | ');$('undo').disabled=!past.length;$('redo').disabled=!future.length;refreshMeshControls();}
 for(const f of ['x','y','rotation','length'])$(f).onchange=()=>edit(()=>{if(!$(f).value.trim())throw Error('Enter a number');bone()[f]=Number($(f).value);});
 $('add').onclick=()=>edit(()=>{let i=1;while(p.bones.some(b=>b.id==='bone'+i))i++;const id='bone'+i;p.bones.push({id,parent:selected,x:bone().length,y:0,rotation:0,length:55});selected=id;});
 $('rename').onclick=()=>edit(()=>{const name=$('name').value.trim();if(!name||p.bones.some(b=>b.id===name&&b.id!==selected))throw Error('Invalid or duplicate name');bone().id=name;for(const b of p.bones)if(b.parent===selected)b.parent=name;for(const a of [...p.attachments,...anim().tracks])if(a.bone===selected)a.bone=name;selected=name;});
@@ -69,6 +76,207 @@ $('image').onchange=()=>{const f=$('image').files[0],id=selected;if(!f)return;co
 $('key').onclick=()=>edit(()=>{let t=anim().tracks.find(t=>t.bone===selected);if(!t){t={bone:selected,keys:[]};anim().tracks.push(t);}t.keys=t.keys.filter(k=>Math.abs(k.time-time)>.0001);t.keys.push({time,value:bone().rotation});t.keys.sort((a,b)=>a.time-b.time);});
 $('delete-key').onclick=()=>edit(()=>{const t=anim().tracks.find(t=>t.bone===selected);if(t)t.keys=t.keys.filter(k=>Math.abs(k.time-time)>.0001);});
 $('play').onclick=()=>{playing=!playing;preview=true;$('play').textContent=playing?'Pause':'Play';};$('time').oninput=()=>{time=Number($('time').value);pause();preview=true;};
-const canvas=$('view'),g=canvas.getContext('2d');$('reset-view').onclick=()=>{zoom=1;pan=[0,0];};canvas.onwheel=e=>{e.preventDefault();zoom=Math.max(.2,Math.min(5,zoom*(e.deltaY<0?1.1:1/1.1)));};canvas.onpointerdown=e=>{drag=[e.clientX,e.clientY];canvas.setPointerCapture(e.pointerId);};canvas.onpointermove=e=>{if(drag){pan[0]+=e.clientX-drag[0];pan[1]+=e.clientY-drag[1];drag=[e.clientX,e.clientY];}};canvas.onpointerup=canvas.onpointercancel=()=>drag=null;
-function frame(now){if(playing)time=(time+Math.min(.05,(now-last)/1000))%anim().duration;last=now;const w=canvas.clientWidth,h=canvas.clientHeight,d=devicePixelRatio||1;if(canvas.width!==Math.round(w*d)||canvas.height!==Math.round(h*d)){canvas.width=Math.round(w*d);canvas.height=Math.round(h*d);}g.setTransform(d,0,0,d,0,0);g.clearRect(0,0,w,h);g.translate(w*.35+pan[0],h*.5+pan[1]);g.scale(zoom,zoom);const matrices=pose(p.bones,preview?anim().tracks:[],time);for(const b of p.bones){g.save();g.transform(...matrices.get(b.id));const a=p.attachments.find(a=>a.bone===b.id);if(a){if(!images.has(a.source)){const im=new Image();im.src=a.source;images.set(a.source,im);}const im=images.get(a.source);if(im.complete&&im.naturalWidth){g.drawImage(im,0,-im.height/2);if($('mesh').checked&&b.id===selected){const n=Number($('density').value),m=gridMesh(im.width,im.height,n,n);g.strokeStyle='#a7f3d0';g.lineWidth=1/zoom;for(let i=0;i<m.indices.length;i+=3){g.beginPath();for(let j=0;j<3;j++){const v=m.vertices[m.indices[i+j]];j?g.lineTo(...v):g.moveTo(...v);}g.closePath();g.stroke();}}}}g.strokeStyle=b.id===selected?'#fbbf24':'#2dd4bf';g.lineWidth=3/zoom;g.beginPath();g.moveTo(0,0);g.lineTo(b.length,0);g.stroke();g.fillStyle=g.strokeStyle;g.beginPath();g.arc(0,0,4/zoom,0,Math.PI*2);g.fill();g.restore();}$('time').value=time;$('clock').textContent=time.toFixed(2)+'s';$('zoom').textContent=Math.round(zoom*100)+'%';requestAnimationFrame(frame);}
-refresh();requestAnimationFrame(frame);
+const canvas = $('view');
+const g = canvas.getContext('2d');
+
+function clearVertexSelection() {
+  selectedVertex = null;
+  insertingVertex = false;
+  vertexDrag = null;
+}
+
+function refreshMeshControls() {
+  const current = attachment();
+  $('create-mesh').disabled = !current || !!current.mesh;
+  $('density').disabled = $('create-mesh').disabled;
+  $('mesh').disabled = !current?.mesh;
+  const editing = !!current?.mesh && $('mesh').checked;
+  $('insert-vertex').disabled = !editing;
+  $('insert-vertex').setAttribute('aria-pressed', String(insertingVertex));
+  $('delete-vertex').disabled = !editing || selectedVertex === null;
+  canvas.style.cursor = editing ? 'crosshair' : 'grab';
+}
+
+function attachmentImage(source) {
+  if (!images.has(source)) {
+    const image = new Image();
+    image.src = source;
+    images.set(source, image);
+  }
+  return images.get(source);
+}
+
+$('create-mesh').onclick = async () => {
+  const current = attachment();
+  if (!current || current.mesh) return;
+  const density = Number($('density').value);
+  const image = attachmentImage(current.source);
+  try {
+    await image.decode();
+    if (attachment() !== current || current.mesh) return;
+    $('mesh').checked = true;
+    edit(() => { current.mesh = gridMesh(image.naturalWidth, image.naturalHeight, density, density); });
+    status('Mesh created');
+  } catch {
+    status('Could not decode the attached image');
+  }
+};
+
+$('mesh').onchange = () => {
+  clearVertexSelection();
+  refreshMeshControls();
+};
+$('insert-vertex').onclick = () => {
+  insertingVertex = !insertingVertex;
+  refreshMeshControls();
+};
+$('delete-vertex').onclick = () => {
+  if (selectedVertex !== null) edit(() => deleteMeshVertex(attachment().mesh, selectedVertex));
+};
+
+function pointerInAttachment(event, matrix) {
+  const rect = canvas.getBoundingClientRect();
+  return transformPoint(inverse(matrix), [
+    (event.clientX - rect.left - canvas.clientWidth * .35 - pan[0]) / zoom,
+    (event.clientY - rect.top - canvas.clientHeight * .5 - pan[1]) / zoom,
+  ]);
+}
+
+$('reset-view').onclick = () => { zoom = 1; pan = [0, 0]; };
+canvas.onwheel = event => {
+  event.preventDefault();
+  if (!vertexDrag) zoom = Math.max(.2, Math.min(5, zoom * (event.deltaY < 0 ? 1.1 : 1 / 1.1)));
+};
+canvas.onpointerdown = event => {
+  if (event.button !== 0 || drag || vertexDrag) return;
+  const mesh = attachment()?.mesh;
+  if (!mesh || !$('mesh').checked) {
+    drag = [event.clientX, event.clientY];
+    canvas.setPointerCapture(event.pointerId);
+    return;
+  }
+
+  pause();
+  const matrix = pose(p.bones, preview ? anim().tracks : [], time).get(selected);
+  const point = pointerInAttachment(event, matrix);
+  if (insertingVertex) {
+    let index;
+    edit(() => { index = insertMeshVertex(mesh, point); });
+    selectedVertex = index ?? null;
+  } else {
+    let distance = 8 / zoom;
+    selectedVertex = null;
+    mesh.vertices.forEach(([x, y], index) => {
+      const candidate = Math.hypot(x - point[0], y - point[1]);
+      if (candidate >= distance) return;
+      distance = candidate;
+      selectedVertex = index;
+    });
+    if (selectedVertex !== null) {
+      vertexDrag = { matrix, start: point, origin: mesh.vertices[selectedVertex], point: null };
+      canvas.setPointerCapture(event.pointerId);
+    } else {
+      drag = [event.clientX, event.clientY];
+      canvas.setPointerCapture(event.pointerId);
+    }
+  }
+  refreshMeshControls();
+};
+canvas.onpointermove = event => {
+  if (vertexDrag) {
+    const point = pointerInAttachment(event, vertexDrag.matrix);
+    vertexDrag.point = vertexDrag.origin.map((value, axis) => value + point[axis] - vertexDrag.start[axis]);
+  } else if (drag) {
+    pan[0] += event.clientX - drag[0];
+    pan[1] += event.clientY - drag[1];
+    drag = [event.clientX, event.clientY];
+  }
+};
+canvas.onpointerup = () => {
+  drag = null;
+  if (!vertexDrag) return;
+  const { point, origin } = vertexDrag;
+  vertexDrag = null;
+  if (point?.some((value, axis) => value !== origin[axis])) {
+    const index = selectedVertex;
+    edit(() => { attachment().mesh.vertices[index] = point; });
+    selectedVertex = index;
+    refreshMeshControls();
+  }
+};
+canvas.onpointercancel = canvas.onlostpointercapture = () => {
+  drag = null;
+  vertexDrag = null;
+};
+
+function meshOverlay(mesh) {
+  g.strokeStyle = '#a7f3d0';
+  g.lineWidth = 1 / zoom;
+  g.beginPath();
+  for (let i = 0; i < mesh.indices.length; i += 3) {
+    g.moveTo(...mesh.vertices[mesh.indices[i]]);
+    g.lineTo(...mesh.vertices[mesh.indices[i + 1]]);
+    g.lineTo(...mesh.vertices[mesh.indices[i + 2]]);
+    g.closePath();
+  }
+  g.stroke();
+  mesh.vertices.forEach((point, index) => {
+    g.fillStyle = index === selectedVertex ? '#fbbf24' : '#a7f3d0';
+    g.beginPath();
+    g.arc(...point, (index === selectedVertex ? 5 : 3) / zoom, 0, Math.PI * 2);
+    g.fill();
+  });
+}
+
+function frame(now) {
+  if (playing) time = (time + Math.min(.05, (now - last) / 1000)) % anim().duration;
+  last = now;
+  const w = canvas.clientWidth, h = canvas.clientHeight, d = devicePixelRatio || 1;
+  if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) {
+    canvas.width = Math.round(w * d);
+    canvas.height = Math.round(h * d);
+  }
+  g.setTransform(d, 0, 0, d, 0, 0);
+  g.clearRect(0, 0, w, h);
+  g.translate(w * .35 + pan[0], h * .5 + pan[1]);
+  g.scale(zoom, zoom);
+  const matrices = pose(p.bones, preview ? anim().tracks : [], time);
+  for (const b of p.bones) {
+    g.save();
+    g.transform(...matrices.get(b.id));
+    const current = p.attachments.find(item => item.bone === b.id);
+    if (current) {
+      const image = attachmentImage(current.source);
+      if (image.complete && image.naturalWidth) {
+        let mesh = current.mesh;
+        const editing = b.id === selected && $('mesh').checked;
+        if (mesh && editing && vertexDrag?.point) {
+          const vertices = mesh.vertices.slice();
+          vertices[selectedVertex] = vertexDrag.point;
+          mesh = { ...mesh, vertices };
+        }
+        if (mesh) drawTexturedMesh(g, image, mesh);
+        else g.drawImage(image, 0, -image.height / 2);
+        if (mesh && editing) meshOverlay(mesh);
+      }
+    }
+    g.strokeStyle = b.id === selected ? '#fbbf24' : '#2dd4bf';
+    g.lineWidth = 3 / zoom;
+    g.beginPath();
+    g.moveTo(0, 0);
+    g.lineTo(b.length, 0);
+    g.stroke();
+    g.fillStyle = g.strokeStyle;
+    g.beginPath();
+    g.arc(0, 0, 4 / zoom, 0, Math.PI * 2);
+    g.fill();
+    g.restore();
+  }
+  $('time').value = time;
+  $('clock').textContent = time.toFixed(2) + 's';
+  $('zoom').textContent = Math.round(zoom * 100) + '%';
+  requestAnimationFrame(frame);
+}
+
+refresh();
+requestAnimationFrame(frame);
