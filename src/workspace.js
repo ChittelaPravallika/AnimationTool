@@ -1,6 +1,6 @@
 import { exportAtlas } from '../dist/export.js';
 import { writePack } from '../dist/pack.js';
-import {pose} from '../dist/engine.js';
+import {pose, sample} from '../dist/engine.js';
 import {
   gridMesh, transformPoint, inverse, validateMesh,
   insertMeshVertex, deleteMeshVertex, drawTexturedMesh,
@@ -8,29 +8,47 @@ import {
 } from './mesh.js';
 const $=id=>document.getElementById(id);
 const demo=()=>({version:'0.2.0',bones:[{id:'root',parent:null,x:0,y:0,rotation:0,length:65},{id:'arm',parent:'root',x:65,y:0,rotation:35,length:80},{id:'forearm',parent:'arm',x:80,y:0,rotation:-45,length:60}],animations:{default:{duration:2,tracks:[]}},attachments:[]});
-let p=demo(),selected='arm',time=0,playing=false,preview=false,last=0,zoom=1,pan=[0,0],drag=null;const past=[],future=[],images=new Map();
+let p=demo(),selected='arm',time=0,playing=false,preview=false,last=null,zoom=1,pan=[0,0],drag=null;const past=[],future=[],images=new Map();
 let selectedVertex = null;
 let insertingVertex = false;
 let vertexDrag = null;
 const attachment = () => p.attachments.find(item => item.bone === selected);
-const anim=()=>p.animations.default,bone=()=>p.bones.find(b=>b.id===selected),status=m=>$('status').textContent=m;
-function validate(q){if(!q||!['0.1.0','0.2.0'].includes(q.version)||!Array.isArray(q.bones)||!q.bones.length)throw Error('Invalid project');for(const b of q.bones){if(typeof b.id!=='string'||!b.id.trim()||!(b.parent===null||typeof b.parent==='string')||![b.x,b.y,b.rotation,b.length].every(Number.isFinite)||b.length<0)throw Error('Invalid bone');}pose(q.bones);const a=q.animations?.default;if(!a||!Number.isFinite(a.duration)||a.duration<=0||a.duration>86400||!Array.isArray(a.tracks))throw Error('Invalid animation');const ids=new Set(q.bones.map(b=>b.id));for(const t of a.tracks){if(!ids.has(t.bone)||!Array.isArray(t.keys)||t.keys.some(k=>!Number.isFinite(k.time)||k.time<0||k.time>a.duration||!Number.isFinite(k.value)))throw Error('Invalid track');}q.attachments??=[];if(!Array.isArray(q.attachments)||q.attachments.some(a=>!ids.has(a.bone)||typeof a.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(a.source)))throw Error('Invalid attachment');for(const list of [a.tracks,q.attachments])if(new Set(list.map(x=>x.bone)).size!==list.length)throw Error('Duplicate bone reference');for(const attachment of q.attachments)if(attachment.mesh!==undefined){
+const activeClip=()=>p.activeAnimation??'default';
+const anim=()=>p.animations[activeClip()],bone=()=>p.bones.find(b=>b.id===selected),status=m=>$('status').textContent=m;
+function validate(q){if(!q||!['0.1.0','0.2.0'].includes(q.version)||!Array.isArray(q.bones)||!q.bones.length)throw Error('Invalid project');for(const b of q.bones){if(typeof b.id!=='string'||!b.id.trim()||!(b.parent===null||typeof b.parent==='string')||![b.x,b.y,b.rotation,b.length].every(Number.isFinite)||b.length<0)throw Error('Invalid bone');}pose(q.bones);const ids=new Set(q.bones.map(b=>b.id));
+  if (!q.animations || typeof q.animations !== 'object' || Array.isArray(q.animations) ||
+      !Object.hasOwn(q.animations, 'default') ||
+      !Object.hasOwn(q.animations, q.activeAnimation ?? 'default')) throw Error('Invalid animation selection');
+  for (const [name, animation] of Object.entries(q.animations)) {
+    if (!name.trim() || !animation || !Number.isFinite(animation.duration) ||
+        animation.duration <= 0 || animation.duration > 86400 || !Array.isArray(animation.tracks)) {
+      throw Error('Invalid animation');
+    }
+    const seen = new Set();
+    for (const track of animation.tracks) {
+      if (!track || !ids.has(track.bone) || seen.has(track.bone) || !Array.isArray(track.keys) ||
+          track.keys.some(key => !key || !Number.isFinite(key.time) || key.time < 0 ||
+            key.time > animation.duration || !Number.isFinite(key.value))) throw Error('Invalid track');
+      seen.add(track.bone);
+    }
+  }
+  q.attachments??=[];if(!Array.isArray(q.attachments)||q.attachments.some(a=>!ids.has(a.bone)||typeof a.source!=='string'||!/^data:image\/(png|jpeg|webp);base64,[A-Za-z0-9+/=]+$/.test(a.source)))throw Error('Invalid attachment');if(new Set(q.attachments.map(x=>x.bone)).size!==q.attachments.length)throw Error('Duplicate bone reference');for(const attachment of q.attachments)if(attachment.mesh!==undefined){
   validateMesh(attachment.mesh);
   if(attachment.mesh.skin!==undefined)validateSkin(attachment.mesh,attachment.bone,ids);
 }q.version='0.2.0';return q;}
-function pause(){playing=false;$('play').textContent='Play';}
+function pause(){playing=false;last=null;$('play').textContent='Play';}
 function edit(fn){const old=structuredClone(p);try{fn();validate(p);past.push(old);if(past.length>100)past.shift();future.length=0;pause();preview=false;refresh();}catch(e){p=old;refresh();status(e.message);}}
-function refresh(){clearVertexSelection();if(!bone())selected=p.bones[0].id;$('bones').replaceChildren();for(const b of p.bones){const el=document.createElement('button');el.textContent=b.id;el.className=b.id===selected?'active':'';el.onclick=()=>{selected=b.id;refresh()};$('bones').append(el);}for(const f of ['x','y','rotation','length'])$(f).value=bone()[f];$('name').value=selected;$('parent').replaceChildren(new Option('None',''),...p.bones.filter(b=>b.id!==selected).map(b=>new Option(b.id,b.id)));$('parent').value=bone().parent??'';$('duration').value=anim().duration;$('time').max=anim().duration;time=Math.min(time,anim().duration);$('keys').textContent=anim().tracks.map(t=>t.bone+': '+t.keys.map(k=>k.time.toFixed(2)+'s / '+k.value+'°').join(', ')).join(' | ');$('undo').disabled=!past.length;$('redo').disabled=!future.length;refreshMeshControls();}
+function refresh(){clearVertexSelection();if(!bone())selected=p.bones[0].id;$('bones').replaceChildren();for(const b of p.bones){const el=document.createElement('button');el.textContent=b.id;el.className=b.id===selected?'active':'';el.onclick=()=>{selected=b.id;refresh()};$('bones').append(el);}for(const f of ['x','y','rotation','length'])$(f).value=bone()[f];$('name').value=selected;$('parent').replaceChildren(new Option('None',''),...p.bones.filter(b=>b.id!==selected).map(b=>new Option(b.id,b.id)));$('parent').value=bone().parent??'';$('duration').value=anim().duration;$('time').max=anim().duration;time=Math.min(time,anim().duration);refreshTimeline();$('undo').disabled=!past.length;$('redo').disabled=!future.length;refreshMeshControls();}
 for(const f of ['x','y','rotation','length'])$(f).onchange=()=>edit(()=>{if(!$(f).value.trim())throw Error('Enter a number');bone()[f]=Number($(f).value);});
 $('add').onclick=()=>edit(()=>{let i=1;while(p.bones.some(b=>b.id==='bone'+i))i++;const id='bone'+i;p.bones.push({id,parent:selected,x:bone().length,y:0,rotation:0,length:55});selected=id;});
-$('rename').onclick=()=>edit(()=>{const name=$('name').value.trim();if(!name||p.bones.some(b=>b.id===name&&b.id!==selected))throw Error('Invalid or duplicate name');bone().id=name;for(const b of p.bones)if(b.parent===selected)b.parent=name;for(const a of [...p.attachments,...anim().tracks])if(a.bone===selected)a.bone=name;for (const { mesh } of p.attachments) {
+$('rename').onclick=()=>edit(()=>{const name=$('name').value.trim();if(!name||p.bones.some(b=>b.id===name&&b.id!==selected))throw Error('Invalid or duplicate name');bone().id=name;for(const b of p.bones)if(b.parent===selected)b.parent=name;for(const a of [...p.attachments,...Object.values(p.animations).flatMap(clip=>clip.tracks)])if(a.bone===selected)a.bone=name;for (const { mesh } of p.attachments) {
   if (!mesh?.skin) continue;
   for (const entry of [...mesh.skin.bind, ...mesh.skin.weights.flat()]) {
     if (entry.bone === selected) entry.bone = name;
   }
 }
 selected=name;});
-$('delete').onclick=()=>edit(()=>{if(p.bones.length===1)throw Error('Cannot delete last bone');const old=bone();for(const b of p.bones)if(b.parent===selected)b.parent=old.parent;p.bones=p.bones.filter(b=>b.id!==selected);p.attachments=p.attachments.filter(a=>a.bone!==selected);anim().tracks=anim().tracks.filter(a=>a.bone!==selected);for (const { mesh, bone: owner } of p.attachments) {
+$('delete').onclick=()=>edit(()=>{if(p.bones.length===1)throw Error('Cannot delete last bone');const old=bone();for(const b of p.bones)if(b.parent===selected)b.parent=old.parent;p.bones=p.bones.filter(b=>b.id!==selected);p.attachments=p.attachments.filter(a=>a.bone!==selected);for(const clip of Object.values(p.animations))clip.tracks=clip.tracks.filter(a=>a.bone!==selected);for (const { mesh, bone: owner } of p.attachments) {
   if (!mesh?.skin) continue;
   mesh.skin.bind = mesh.skin.bind.filter(entry => entry.bone !== selected);
   mesh.skin.weights = mesh.skin.weights.map(influences => {
@@ -73,7 +91,7 @@ $('game-export').onclick = async () => {
       await image.decode();
       return [bone, image];
     }));
-    const { tracks, duration } = project.animations.default;
+    const { tracks, duration } = project.animations[project.activeAnimation ?? 'default'];
     const { json, png } = await exportAtlas(project.bones, tracks, new Map(pairs), duration);
     if (format === 'pack') {
       const bytes = writePack({
@@ -93,9 +111,107 @@ $('game-export').onclick = async () => {
   }
 };
 $('image').onchange=()=>{const f=$('image').files[0],id=selected;if(!f)return;const reader=new FileReader();reader.onload=()=>{if(!p.bones.some(b=>b.id===id))return;edit(()=>{p.attachments=p.attachments.filter(a=>a.bone!==id);p.attachments.push({bone:id,source:String(reader.result)});});};reader.readAsDataURL(f);$('image').value='';};
-$('key').onclick=()=>edit(()=>{let t=anim().tracks.find(t=>t.bone===selected);if(!t){t={bone:selected,keys:[]};anim().tracks.push(t);}t.keys=t.keys.filter(k=>Math.abs(k.time-time)>.0001);t.keys.push({time,value:bone().rotation});t.keys.sort((a,b)=>a.time-b.time);});
-$('delete-key').onclick=()=>edit(()=>{const t=anim().tracks.find(t=>t.bone===selected);if(t)t.keys=t.keys.filter(k=>Math.abs(k.time-time)>.0001);});
-$('play').onclick=()=>{playing=!playing;preview=true;$('play').textContent=playing?'Pause':'Play';};$('time').oninput=()=>{time=Number($('time').value);pause();preview=true;};
+const keyTolerance = 1e-7;
+const selectedTrack = () => anim().tracks.find(track => track.bone === selected);
+
+function refreshKeyAngle() {
+  $('key-angle').value = preview ? sample(selectedTrack()?.keys ?? [], time, bone().rotation) : bone().rotation;
+}
+
+function refreshTimeline() {
+  $('clip').replaceChildren(...Object.keys(p.animations).map(name => new Option(name, name)));
+  $('clip').value = activeClip();
+  $('keys').replaceChildren(...anim().tracks.flatMap(track => track.keys.map(key => {
+    const button = document.createElement('button');
+    button.textContent = track.bone + ' · ' + Number(key.time.toFixed(4)) + 's · ' + key.value + '°';
+    button.onclick = () => {
+      pause();
+      selected = track.bone;
+      time = key.time;
+      preview = true;
+      refresh();
+    };
+    return button;
+  })));
+  refreshKeyAngle();
+}
+
+$('add-clip').onclick = () => {
+  const name = $('clip-name').value.trim();
+  if (!name || Object.hasOwn(p.animations, name)) {
+    status('Enter a unique animation name');
+    return;
+  }
+  edit(() => {
+    p.animations = { ...p.animations, [name]: { duration: 2, tracks: [] } };
+    p.activeAnimation = name;
+    time = 0;
+  });
+  $('clip-name').value = '';
+};
+
+$('clip').onchange = () => {
+  const name = $('clip').value;
+  if (!Object.hasOwn(p.animations, name)) return;
+  edit(() => { p.activeAnimation = name; time = 0; });
+  preview = true;
+  refreshKeyAngle();
+};
+
+$('key').onclick = () => {
+  const input = $('key-angle').value.trim();
+  if (!input || !Number.isFinite(Number(input))) {
+    status('Enter a rotation for the key');
+    return;
+  }
+  edit(() => {
+    let track = selectedTrack();
+    if (!track) {
+      track = { bone: selected, keys: [] };
+      anim().tracks.push(track);
+    }
+    track.keys = track.keys.filter(key => Math.abs(key.time - time) > keyTolerance);
+    track.keys.push({ time, value: Number(input) });
+    track.keys.sort((left, right) => left.time - right.time);
+  });
+  preview = true;
+  refreshKeyAngle();
+};
+
+$('delete-key').onclick = () => {
+  const track = selectedTrack();
+  if (!track?.keys.some(key => Math.abs(key.time - time) <= keyTolerance)) return;
+  edit(() => {
+    track.keys = track.keys.filter(key => Math.abs(key.time - time) > keyTolerance);
+    if (!track.keys.length) anim().tracks = anim().tracks.filter(item => item !== track);
+  });
+  preview = true;
+  refreshKeyAngle();
+};
+
+$('setup').onclick = () => {
+  pause();
+  preview = false;
+  refreshKeyAngle();
+};
+$('play').onclick = () => {
+  if (playing) {
+    pause();
+    refreshKeyAngle();
+    return;
+  }
+  if (time >= anim().duration) time = 0;
+  playing = true;
+  preview = true;
+  last = null;
+  $('play').textContent = 'Pause';
+};
+$('time').oninput = () => {
+  time = Number($('time').value);
+  pause();
+  preview = true;
+  refreshKeyAngle();
+};
 const canvas = $('view');
 const g = canvas.getContext('2d');
 
@@ -299,8 +415,18 @@ function meshOverlay(mesh) {
 }
 
 function frame(now) {
-  if (playing) time = (time + Math.min(.05, (now - last) / 1000)) % anim().duration;
-  last = now;
+  if (playing) {
+    if (last !== null) time += (now - last) / 1000;
+    last = now;
+    if (time >= anim().duration) {
+      if ($('loop').checked) time %= anim().duration;
+      else {
+        time = anim().duration;
+        pause();
+        refreshKeyAngle();
+      }
+    }
+  }
   const w = canvas.clientWidth, h = canvas.clientHeight, d = devicePixelRatio || 1;
   if (canvas.width !== Math.round(w * d) || canvas.height !== Math.round(h * d)) {
     canvas.width = Math.round(w * d);

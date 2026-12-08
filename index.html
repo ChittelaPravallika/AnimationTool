@@ -11,4 +11,8 @@
 <button id="apply-weight">Apply weight</button>
 <output id="vertex-weights"></output>
 <small>Bind in the setup pose. Turn on Edit mesh and select a vertex to set its weights. Turn it off to preview deformation.</small>
-<p id="status" role="status"></p></aside></main><footer><button id="play">Play</button><input id="time" type="range" min="0" max="2" step=".01" value="0"><output id="clock"></output><button id="key">Set rotation key</button><button id="delete-key">Delete key</button><label>Duration (seconds)<input id="duration" type="number" min=".01" step=".1"></label><p id="keys"></p></footer><script type="module" src="src/workspace.js"></script></body></html>
+<p id="status" role="status"></p></aside></main><footer>
+<label>Animation<select id="clip"></select></label>
+<label>New animation name<input id="clip-name"></label><button id="add-clip">Add animation</button>
+<button id="setup">Setup pose</button><label><input id="loop" type="checkbox" checked> Loop</label>
+<button id="play">Play</button><input id="time" type="range" min="0" max="2" step="any" value="0"><output id="clock"></output><label>Key rotation (degrees)<input id="key-angle" type="number" step="any"></label><button id="key">Set rotation key</button><button id="delete-key">Delete key</button><label>Duration (seconds)<input id="duration" type="number" min=".01" step=".1"></label><p id="keys"></p></footer><script type="module" src="src/workspace.js"></script></body></html>
